@@ -1,5 +1,5 @@
 """Train/eval split of WebArena-Verified tasks that keeps every intent template, and every group of
-near-identical templates, on one side."""
+near-identical templates, on one side, and the dataset rows of each side."""
 
 import argparse
 import hashlib
@@ -87,13 +87,26 @@ def split_tasks(tasks: list[dict], eval_fraction: float = EVAL_FRACTION, seed: i
     return {side: sorted(ids) for side, ids in split.items()}
 
 
-def build_split(tasks_path: Path) -> dict:
-    """Return the split record of the task file at `tasks_path`, with the file's digest."""
-    raw = tasks_path.read_bytes()
-    selected = select_tasks(json.loads(raw))
+def build_rows(tasks: list[dict], task_ids: list[int]) -> list[dict]:
+    """Return one dataset row per task id: the instruction as `prompt`, and what identifies the task."""
+    by_id = {task["task_id"]: task for task in tasks}
+    return [
+        {
+            "prompt": by_id[task_id]["intent"],
+            "task_id": task_id,
+            "site": by_id[task_id]["sites"][0],
+            "intent_template_id": by_id[task_id]["intent_template_id"],
+        }
+        for task_id in task_ids
+    ]
+
+
+def build_split(tasks: list[dict], source_sha256: str) -> dict:
+    """Return the split record of a task file's tasks, with the file's digest."""
+    selected = select_tasks(tasks)
     return {
         "source": "https://github.com/ServiceNow/webarena-verified assets/dataset/webarena-verified.json",
-        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_sha256": source_sha256,
         "sites": list(SITES),
         "eval_fraction": EVAL_FRACTION,
         "seed": SEED,
@@ -106,8 +119,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tasks", type=Path, help="webarena-verified.json")
     parser.add_argument("--output", type=Path, default=Path(__file__).parent / "split.json")
+    parser.add_argument("--rows", type=Path, default=Path(__file__).parent / "data", help="directory of the rows")
     args = parser.parse_args()
-    args.output.write_text(json.dumps(build_split(args.tasks), indent=1) + "\n")
+    raw = args.tasks.read_bytes()
+    tasks = json.loads(raw)
+    split = build_split(tasks, hashlib.sha256(raw).hexdigest())
+    args.output.write_text(json.dumps(split, indent=1) + "\n")
+    args.rows.mkdir(parents=True, exist_ok=True)
+    # The held-out side is the dataset's `test` split, which the trainer evaluates on.
+    for name, side in (("train", "train"), ("test", "eval")):
+        rows = build_rows(tasks, split[side])
+        (args.rows / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
 if __name__ == "__main__":

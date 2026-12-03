@@ -1,0 +1,105 @@
+# Environmental GRPO: Qwen3.6-35B-A3B attention LoRA on WebArena through Bro's harness, SGLang rollouts, score centering.
+# Derived from examples/grpo/environmental/qwen3_5/sglang/qwen3.6-35b-a3b-code-contests-lora-ep1.yaml.
+# Serve with: one TP=1 sglang-server on port 30000, --moe-runner-backend triton, NCCL_CUMEM_ENABLE=1 in its env,
+#   and the checkpoint's own chat template (this config pins none).
+# Worker: `uvicorn bro_webarena.worker:build_app --factory --port 8010` beside the three WebArena-Verified sites.
+# Launch: CUDA_VISIBLE_DEVICES=0,1 DIST_NCCL_TIMEOUT_MINUTES=60 torchrun --nproc_per_node=2 bro_webarena/train.py <this config>
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3.6-35B-A3B
+attn_implementation: flash_attention_2
+
+# --- Parallelism (2 train GPUs: pure data-parallel, ZeRO-2) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (attention projections only) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: bro_webarena
+max_turns: 25                # Bro's step budget: one planner call per step
+environment_kwargs:
+  worker_url: "http://localhost:8010"
+  step_penalty: 0.01         # a solved episode scores 1 - 0.01 x steps; an unsolved one 0 at any length
+
+# --- Dataset (327 training tasks; the 148 held-out ones are the test split) ---
+dataset: bro_webarena/data
+context_fields:
+- task_id
+
+# --- Ray workers ---
+rollout_actor_budget: 32
+max_concurrent_rollouts: 24  # = eval_rollout_batch_size: the eval round must fit one wave
+
+# --- Rollout server (SGLang) ---
+rollout_backend: sglang
+rollout_server_configs:
+- url: "http://localhost:30000"
+  group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 120.0       # one planner call: a 2k-token prompt and at most 400 sampled tokens
+max_retries: 1
+episode_timeout: 1500        # 25 steps of browser work; stays below the NCCL watchdog
+
+# --- Rollout generation ---
+rollout_thinking: false      # Bro samples its planner with the reasoning block closed
+rollout_temperature: 1.0     # on-policy and unfiltered: score centering reads the plain sampler's distribution
+rollout_top_p: 1.0
+rollout_max_tokens: 400      # Bro's own cap on a reply of up to three action lines
+enable_prefetch: true
+
+# --- GRPO objective: KL-free, score centering against the sampler-trainer mismatch ---
+num_generations: 8
+use_chunked_grpo_logprobs: true  # required for Qwen3.6 (~248k vocab), and for score centering
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+score_centering_top_k: 16    # raise until score_centering/sampler_head_mass_mean is near 1
+balance_token_mass: false    # refused beside score centering
+scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: true # a task all eight rollouts fail carries no signal
+top_entropy_quantile: 1.0
+mask_truncated_completions: false  # running out of steps is a real failure
+num_generations_eval: 1
+
+# --- Training ---
+per_device_train_batch_size: 1
+packed_microbatch_tokens: 12288
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 24
+gradient_accumulation_steps: 24  # dp 2 x 24 = 48 episodes per step: six tasks, eight rollouts each
+max_steps: 200
+learning_rate: 3.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Optimization ---
+moe_balancing: none          # a router bias update is never synced to the rollout server
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: checkpoints/bro-webarena-qwen3.6-35b-a3b-lora
+save_steps: 20
+save_total_limit: 6
+
+# --- Eval (the held-out templates, one rollout per task) ---
+eval_strategy: steps
+eval_steps: 20
+eval_on_start: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none

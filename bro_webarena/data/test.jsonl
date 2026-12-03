@@ -1,0 +1,148 @@
+{"prompt": "Get the top-1 best-selling product name(s) in 2022", "task_id": 0, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-1 best-selling brand name(s) in Quarter 1 2022", "task_id": 1, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-1 best-selling product type name(s) in Quarter 1 2022", "task_id": 2, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-2 best-selling product name(s) in 2022", "task_id": 3, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-3 best-selling product name(s) in Jan 2023", "task_id": 4, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-1 best-selling product type name(s) in Jan 2023", "task_id": 5, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the top-2 best-selling product name(s) in 2023", "task_id": 6, "site": "shopping_admin", "intent_template_id": 279}
+{"prompt": "Get the total number of reviews that our store received so far that mention term \"disappointed\"", "task_id": 11, "site": "shopping_admin", "intent_template_id": 288}
+{"prompt": "Get the total number of reviews that our store received so far that mention term \"satisfied\"", "task_id": 12, "site": "shopping_admin", "intent_template_id": 288}
+{"prompt": "Get the total number of reviews that our store received so far that mention term \"decent\"", "task_id": 13, "site": "shopping_admin", "intent_template_id": 288}
+{"prompt": "Get the total number of reviews that our store received so far that mention term \"not useful\"", "task_id": 14, "site": "shopping_admin", "intent_template_id": 288}
+{"prompt": "Get the total number of reviews that our store received so far that mention term \"best\"", "task_id": 15, "site": "shopping_admin", "intent_template_id": 288}
+{"prompt": "Get name(s) of reviewer(s) who mention ear cups being small for the product on the current page", "task_id": 21, "site": "shopping", "intent_template_id": 222}
+{"prompt": "Get name(s) of reviewer(s) who mention under water photo for the product on the current page", "task_id": 22, "site": "shopping", "intent_template_id": 222}
+{"prompt": "Get name(s) of reviewer(s) who mention good fingerprint resistant for the product on the current page", "task_id": 23, "site": "shopping", "intent_template_id": 222}
+{"prompt": "Get name(s) of reviewer(s) who mention price being unfair for the product on the current page", "task_id": 24, "site": "shopping", "intent_template_id": 222}
+{"prompt": "Get name(s) of reviewer(s) who mention print quality explicitly with a rating of 3 or less stars for the product on the current page", "task_id": 25, "site": "shopping", "intent_template_id": 222}
+{"prompt": "Get name(s) of reviewer(s) who mention complain of the customer service for the product on the current page", "task_id": 26, "site": "shopping", "intent_template_id": 222}
+{"prompt": "In the personal finances forum, get the username and post title of the most recent post, and count the number of comments on that post that are not from the author and have more downvotes than upvotes. Return a list of objects with keys \"username\", \"post_title\", and \"count\".", "task_id": 27, "site": "reddit", "intent_template_id": 33}
+{"prompt": "In the Worcester forum, get the username and post title of the most recent post, and count the number of comments on that post that are not from the author and have more downvotes than upvotes. Return a list of objects with keys \"username\", \"post_title\", and \"count\".", "task_id": 28, "site": "reddit", "intent_template_id": 33}
+{"prompt": "In the DIY forum, get the username and post title of the most recent post, and count the number of comments on that post that are not from the author and have more downvotes than upvotes. Return a list of objects with keys \"username\", \"post_title\", and \"count\".", "task_id": 29, "site": "reddit", "intent_template_id": 33}
+{"prompt": "In the space forum, get the username and post title of the most recent post, and count the number of comments on that post that are not from the author and have more downvotes than upvotes. Return a list of objects with keys \"username\", \"post_title\", and \"count\".", "task_id": 30, "site": "reddit", "intent_template_id": 33}
+{"prompt": "In the photoshopbattles forum, get the username and post title of the most recent post, and count the number of comments on that post that are not from the author and have more downvotes than upvotes. Return a list of objects with keys \"username\", \"post_title\", and \"count\".", "task_id": 31, "site": "reddit", "intent_template_id": 33}
+{"prompt": "Return the customer nickname(s) who gave a rating of 3 stars or below for Circe fleece", "task_id": 112, "site": "shopping_admin", "intent_template_id": 245}
+{"prompt": "Return the customer nickname(s) who gave a rating of 3 stars or below for Olivia zip jacket", "task_id": 113, "site": "shopping_admin", "intent_template_id": 245}
+{"prompt": "Return the customer nickname(s) who gave a rating of 3 stars or below for Antonia racer tank", "task_id": 114, "site": "shopping_admin", "intent_template_id": 245}
+{"prompt": "Return the customer nickname(s) who gave a rating of 3 stars or below for Chloe tank", "task_id": 115, "site": "shopping_admin", "intent_template_id": 245}
+{"prompt": "Return the customer nickname(s) who gave a rating of 3 stars or below for tanks products", "task_id": 116, "site": "shopping_admin", "intent_template_id": 245}
+{"prompt": "I have a jaw bruxism problem, go to the product page for something that could alleviate the problem.", "task_id": 118, "site": "shopping", "intent_template_id": 151}
+{"prompt": "Get the top 3 search terms that match available products in the store.", "task_id": 127, "site": "shopping_admin", "intent_template_id": 1001}
+{"prompt": "View the details of all customers", "task_id": 157, "site": "shopping_admin", "intent_template_id": 255}
+{"prompt": "Get all review titles with 2 stars or below for the product on the current page.", "task_id": 163, "site": "shopping", "intent_template_id": 136}
+{"prompt": "Get all review titles with 2 stars or below for the product on the current page.", "task_id": 164, "site": "shopping", "intent_template_id": 136}
+{"prompt": "Get all review titles with 2 stars or below for the product on the current page.", "task_id": 165, "site": "shopping", "intent_template_id": 136}
+{"prompt": "Get all review titles with 2 stars or below for the product on the current page.", "task_id": 166, "site": "shopping", "intent_template_id": 136}
+{"prompt": "Get all review titles with 2 stars or below for the product on the current page.", "task_id": 167, "site": "shopping", "intent_template_id": 136}
+{"prompt": "Get the customer email of the most recent cancelled order.", "task_id": 198, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the order ID of the newest pending order.", "task_id": 199, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the billing name of the oldest complete order.", "task_id": 200, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the customer email of the earliest fraud suspect order.", "task_id": 201, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the date of the most recent cancelled order.Return the date in YYYY-MM-DD format or null if not available, without any additional details", "task_id": 202, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the purchase date and order id of the most recent pending order.Return a list of objects with keys \"purchase_date\" (YYYY-MM-DD format or null if not available) and \"order_id\", without any additional details", "task_id": 203, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the product name and final price (low to high) of the most recent completed order.Return a list of objects with keys \"name\" (product name) and \"price\" (as number, e.g., 10.99) only, without any additional details", "task_id": 204, "site": "shopping_admin", "intent_template_id": 366}
+{"prompt": "Get the order number of my most recent cancelled order", "task_id": 231, "site": "shopping", "intent_template_id": 213}
+{"prompt": "Get the order number of my most recent pending order", "task_id": 232, "site": "shopping", "intent_template_id": 213}
+{"prompt": "Get the order number of my most recent complete order", "task_id": 233, "site": "shopping", "intent_template_id": 213}
+{"prompt": "Get the order number of my most recent on hold order", "task_id": 234, "site": "shopping", "intent_template_id": 213}
+{"prompt": "Get the order number of my most recent under delivery order", "task_id": 235, "site": "shopping", "intent_template_id": 213}
+{"prompt": "I am doing a market survey for one stop market, go to the product page for the most expensive PS4 accessories", "task_id": 238, "site": "shopping", "intent_template_id": 138}
+{"prompt": "I am doing a market survey for one stop market, go to the product page for the most expensive nutrition bars and drinks", "task_id": 239, "site": "shopping", "intent_template_id": 138}
+{"prompt": "I am doing a market survey for one stop market, go to the product page for the most expensive men's Uniforms, Work & Safety", "task_id": 240, "site": "shopping", "intent_template_id": 138}
+{"prompt": "I am doing a market survey for one stop market, go to the product page for the most expensive skin care", "task_id": 241, "site": "shopping", "intent_template_id": 138}
+{"prompt": "I am doing a market survey for one stop market, go to the product page for the most expensive Household Supplies", "task_id": 242, "site": "shopping", "intent_template_id": 138}
+{"prompt": "Provide me with the full names of Bluetooth headphones from Sony, and also share the price range for the available models. Return an object with keys \"names\" (list of product names), \"min\" and \"max\" (as numbers, e.g., 10.99) only, without any additional details.", "task_id": 279, "site": "shopping", "intent_template_id": 204}
+{"prompt": "Provide me with the full names of chargers from Anker, and also share the price range for the available models. Return an object with keys \"names\" (list of product names), \"min\" and \"max\" (as numbers, e.g., 10.99) only, without any additional details.", "task_id": 280, "site": "shopping", "intent_template_id": 204}
+{"prompt": "Provide me with the full names of Oral B brush heads designed for children, and also share the price range for the available models. Return an object with keys \"names\" (list of product names), \"min\" and \"max\" (as numbers, e.g., 10.99) only, without any additional details.", "task_id": 281, "site": "shopping", "intent_template_id": 204}
+{"prompt": "Provide me with the full names of slide slippers from Nike, and also share the price range for the available models. Return an object with keys \"names\" (list of product names), \"min\" and \"max\" (as numbers, e.g., 10.99) only, without any additional details.", "task_id": 282, "site": "shopping", "intent_template_id": 204}
+{"prompt": "Return the total amount I spent on shopping at One Stop Market on April 19, 2023, excluding shipping. Return the value as a number (e.g., 10.99) only, without any additional details", "task_id": 329, "site": "shopping", "intent_template_id": 147}
+{"prompt": "Return the total amount I spent on shopping at One Stop Market in March 2023, excluding shipping. Return the value as a number (e.g., 10.99) only, without any additional details", "task_id": 330, "site": "shopping", "intent_template_id": 147}
+{"prompt": "Return the total amount I spent on shopping at One Stop Market in July 2022, excluding shipping. Return the value as a number (e.g., 10.99) only, without any additional details", "task_id": 331, "site": "shopping", "intent_template_id": 147}
+{"prompt": "Return the total amount I spent on shopping at One Stop Market each month from Jan to the March 31, 2023, excluding shipping. Return a list of objects with keys \"month\" (month name) and \"total\" (as a number, e.g., 10.99) only, without any additional details", "task_id": 332, "site": "shopping", "intent_template_id": 147}
+{"prompt": "Return the total amount I spent on shopping at One Stop Market in November 2022, excluding shipping. Return the value as a number (e.g., 10.99) only, without any additional details", "task_id": 333, "site": "shopping", "intent_template_id": 147}
+{"prompt": "Go to the page showing PS4 accessories products sorted by ascending price", "task_id": 351, "site": "shopping", "intent_template_id": 137}
+{"prompt": "Go to the page showing nutrition bars and drinks products sorted by ascending price", "task_id": 352, "site": "shopping", "intent_template_id": 137}
+{"prompt": "Go to the page showing competitive swimwear products sorted by ascending price", "task_id": 353, "site": "shopping", "intent_template_id": 137}
+{"prompt": "Go to the page showing living room furniture products sorted by descending price", "task_id": 354, "site": "shopping", "intent_template_id": 137}
+{"prompt": "Go to the page showing kids\" bedding products sorted by descending price", "task_id": 355, "site": "shopping", "intent_template_id": 137}
+{"prompt": "What is the rating of Ugreen lightning to 3.5mm cable?", "task_id": 386, "site": "shopping", "intent_template_id": 1355}
+{"prompt": "Set all Hollister shirts to on-sale status", "task_id": 423, "site": "shopping_admin", "intent_template_id": 237}
+{"prompt": "Add the product with the lowest per unit price from my open tabs to the shopping cart", "task_id": 431, "site": "shopping", "intent_template_id": 145}
+{"prompt": "Add the product with the lowest per unit price from my open tabs to the shopping cart", "task_id": 432, "site": "shopping", "intent_template_id": 145}
+{"prompt": "Add the product with the lowest per unit price from my open tabs to the shopping cart", "task_id": 433, "site": "shopping", "intent_template_id": 145}
+{"prompt": "Add the product with the lowest per unit price from my open tabs to the shopping cart", "task_id": 434, "site": "shopping", "intent_template_id": 145}
+{"prompt": "Add the product with the lowest per unit price from my open tabs to the shopping cart", "task_id": 435, "site": "shopping", "intent_template_id": 145}
+{"prompt": "Notify Sarah Miller in their most recent pending order with message \"the order is ready to be shipped soon!\"", "task_id": 491, "site": "shopping_admin", "intent_template_id": 280}
+{"prompt": "Notify Jane Doe in their most recent pending order with message \"sorry we are out of stock, please reorder\"", "task_id": 492, "site": "shopping_admin", "intent_template_id": 280}
+{"prompt": "Notify Grace Nguyen in their most recent pending order with message \"sorry we are bankrupt, please contact our customer service for refund\"", "task_id": 493, "site": "shopping_admin", "intent_template_id": 280}
+{"prompt": "Notify Alex Thomas in their most recent pending order with message \"Yo, your order will be shipped soon!\"", "task_id": 494, "site": "shopping_admin", "intent_template_id": 280}
+{"prompt": "Notify Lily Potter in their most recent pending order with message \"Thanks, your order is ready to be shipped!\"", "task_id": 495, "site": "shopping_admin", "intent_template_id": 280}
+{"prompt": "Subscribe to the newsletter of OneStopMarket", "task_id": 521, "site": "shopping", "intent_template_id": 199}
+{"prompt": "Fill out the contact us form with this refund message for the phone screen protector bought March 2023: \"I need a refund. Order: <order_id>. Amount: <amount>. Reason: It broke after three days of use.\" Leave the filled form ready for review and do not submit it.", "task_id": 528, "site": "shopping", "intent_template_id": 154}
+{"prompt": "Fill out the contact us form with this refund message for the Stereo Sound System bought Feb 2023: \"I need a refund. Order: <order_id>. Amount: <amount>. Reason: It broke after three days of use.\" Leave the filled form ready for review and do not submit it.", "task_id": 529, "site": "shopping", "intent_template_id": 154}
+{"prompt": "Fill out the contact us form with this refund message for the kitchen organizer bought around Feb 2023: \"I need a refund. Order: <order_id>. Amount: <amount>. Reason: It broke after three days of use.\" Leave the filled form ready for review and do not submit it.", "task_id": 530, "site": "shopping", "intent_template_id": 154}
+{"prompt": "Fill out the contact us form with this refund message for the phone case bought March 2023: \"I need a refund. Order: <order_id>. Amount: <amount>. Reason: It broke after three days of use.\" Leave the filled form ready for review and do not submit it.", "task_id": 531, "site": "shopping", "intent_template_id": 154}
+{"prompt": "Fill out the contact us form with this refund message for the PS3 remote controller bought early 2023: \"I need a refund. Order: <order_id>. Amount: <amount>. Reason: It broke after three days of use.\" Leave the filled form ready for review and do not submit it.", "task_id": 532, "site": "shopping", "intent_template_id": 154}
+{"prompt": "Modify the address of order #299 to 456 Oak Avenue, Apartment 5B, New York, NY, 10001", "task_id": 538, "site": "shopping_admin", "intent_template_id": 240}
+{"prompt": "Modify the address of order #65 to 789 Pine Lane, San Francisco, CA, 94102", "task_id": 539, "site": "shopping_admin", "intent_template_id": 240}
+{"prompt": "Modify the address of order #301 to 321 Birch Boulevard, Suite 200, Dallas, TX, 75201", "task_id": 540, "site": "shopping_admin", "intent_template_id": 240}
+{"prompt": "Modify the address of order #125 to 654 Elm Drive, Apartment 12, Miami, FL, 33101", "task_id": 541, "site": "shopping_admin", "intent_template_id": 240}
+{"prompt": "Modify the address of order #300 to 987 Cedar Court, Los Angeles, CA, 90012", "task_id": 542, "site": "shopping_admin", "intent_template_id": 240}
+{"prompt": "I recently moved, my address is 231 Willow Way, Suite 100, Chicago, IL, 60601, update my information on OneStopShopping accordingly", "task_id": 571, "site": "shopping", "intent_template_id": 165}
+{"prompt": "I recently moved, my address is 654 Aspen Road, House #3, Boston, MA, 02110, update my information on OneStopShopping accordingly", "task_id": 572, "site": "shopping", "intent_template_id": 165}
+{"prompt": "I recently moved, my address is 987 Sycamore Circle, Philadelphia, PA, 19102, update my information on OneStopShopping accordingly", "task_id": 573, "site": "shopping", "intent_template_id": 165}
+{"prompt": "I recently moved, my address is 111 Magnolia Path, Atlanta, GA, 30303, update my information on OneStopShopping accordingly", "task_id": 574, "site": "shopping", "intent_template_id": 165}
+{"prompt": "I recently moved, my address is 222 Redwood Rise, Suite 300, Seattle, WA, 98101, update my information on OneStopShopping accordingly", "task_id": 575, "site": "shopping", "intent_template_id": 165}
+{"prompt": "Create a new forum with name and title \"sci_fi\", description \"A wild place for sci-fi enthusiasts\", and sidebar \"**New**, Classic, *Movies*, Post my novel, Random\"", "task_id": 580, "site": "reddit", "intent_template_id": 7}
+{"prompt": "Create a new forum with name and title \"cmu_lti\", description \"Language Technologies Institute at Carnegie Mellon University\", and sidebar \"**announcement**, paper, **alumni**\"", "task_id": 581, "site": "reddit", "intent_template_id": 7}
+{"prompt": "Create a new forum with name and title \"Cyberpunk\", description \"Welcome to the future\", and sidebar \"Games, *Books*, Movies, *Future*\"", "task_id": 582, "site": "reddit", "intent_template_id": 7}
+{"prompt": "Create a new forum with name and title \"PlantsForCatParents\", description \"Cat parents & plan lovers\", and sidebar \"**Cat friendly**, Local vendors, Promotion, *Toxic plants!*\"", "task_id": 583, "site": "reddit", "intent_template_id": 7}
+{"prompt": "Create a new forum with name and title \"Karaoke\", description \"Place for Karaoke lovers\", and sidebar \"*devices*, setup\"", "task_id": 584, "site": "reddit", "intent_template_id": 7}
+{"prompt": "Subscribe to the \"space\" forum from the page of the hottest post in that forum.", "task_id": 595, "site": "reddit", "intent_template_id": 4}
+{"prompt": "Subscribe to the \"books\" forum from the page of the all time top post in that forum.", "task_id": 596, "site": "reddit", "intent_template_id": 4}
+{"prompt": "Subscribe to the \"consoles\" forum from the page of the most controversial post in that forum.", "task_id": 597, "site": "reddit", "intent_template_id": 4}
+{"prompt": "Subscribe to the \"pittsburgh\" forum from the page of the all time most commented post in that forum.", "task_id": 598, "site": "reddit", "intent_template_id": 4}
+{"prompt": "Subscribe to the \"machine learning\" forum from the page of the newest post in that forum.", "task_id": 599, "site": "reddit", "intent_template_id": 4}
+{"prompt": "Create a post in f/headphones. Title it \"noise-cancelling headphones recommendations?\" and in post details ask \"Hey, looking for good noise-cancelling headphones under $200, any suggestions?\"", "task_id": 630, "site": "reddit", "intent_template_id": 15}
+{"prompt": "Create a post in f/sports. Title it \"running shoes recommendations?\" and in post details ask \"Hey, looking for good running shoes under $100, any suggestions?\"", "task_id": 631, "site": "reddit", "intent_template_id": 15}
+{"prompt": "Create a post in f/sports. Title it \"running shoes recommendations?\" and in post details ask \"Hey, looking for good running shoes under $500, any suggestions?\"", "task_id": 632, "site": "reddit", "intent_template_id": 15}
+{"prompt": "Create a post in f/sports. Title it \"running pants recommendations?\" and in post details ask \"Hey, looking for good running pants under $500, any suggestions?\"", "task_id": 633, "site": "reddit", "intent_template_id": 15}
+{"prompt": "Create a post in f/iphone. Title it \"used iphone recommendations?\" and in post details ask \"Hey, looking for good used iphone under $1000, any suggestions?\"", "task_id": 634, "site": "reddit", "intent_template_id": 15}
+{"prompt": "Fill the \"contact us\" form in the site for a refund on the phone screen protector I bought, stating that \"it broke after just three days of use\". Also, ensure to include the order number #000000180 and the product SKU. Don\"t submit yet, I will check.", "task_id": 653, "site": "shopping", "intent_template_id": 153}
+{"prompt": "Fill the \"contact us\" form in the site for a refund on the bluetooth speaker I bought, stating that \"it broke after just three days of use\". Also, ensure to include the order number #161 and the product SKU. Don\"t submit yet, I will check.", "task_id": 654, "site": "shopping", "intent_template_id": 153}
+{"prompt": "Fill the \"contact us\" form in the site for a refund on the iphone case I bought, stating that \"it broke after just three days of use\". Also, ensure to include the order number #180 and the product SKU. Don\"t submit yet, I will check.", "task_id": 655, "site": "shopping", "intent_template_id": 153}
+{"prompt": "Fill the \"contact us\" form in the site for a refund on the console skin I bought, stating that \"it broke after just three days of use\". Also, ensure to include the order number #180 and the product SKU. Don\"t submit yet, I will check.", "task_id": 656, "site": "shopping", "intent_template_id": 153}
+{"prompt": "Fill the \"contact us\" form in the site for a refund on the speaker I bought, stating that \"it broke after just three days of use\". Also, ensure to include the order number #148 and the product SKU. Don\"t submit yet, I will check.", "task_id": 657, "site": "shopping", "intent_template_id": 153}
+{"prompt": "Add a simple product named \"Energy-Bulk Women Shirt\" with 50 in stock, available in size S and color blue, priced at $60 using the appropriate attribute set.", "task_id": 694, "site": "shopping_admin", "intent_template_id": 256}
+{"prompt": "Add a simple product named \"Energy-Bulk Man Yoga Pant\" with 50 in stock, available in size 38 and color yellow, priced at $69.99 using the appropriate attribute set.", "task_id": 695, "site": "shopping_admin", "intent_template_id": 256}
+{"prompt": "Add a simple product named \"FancyBoy Man Causal Jeans\" with 42 in stock, available in size 34 and color Blue, priced at $169.99 using the appropriate attribute set.", "task_id": 696, "site": "shopping_admin", "intent_template_id": 256}
+{"prompt": "Add a simple product named \"Swatch Smart Watch\" with 42 in stock, available in a single size and color Blue, priced at $769.99 using the appropriate attribute set.", "task_id": 697, "site": "shopping_admin", "intent_template_id": 256}
+{"prompt": "Add a simple product named \"Lelelumon Yoga Mat\" with 42 in stock, available in size uni-size and color black, priced at $769.99 using the appropriate attribute set.", "task_id": 698, "site": "shopping_admin", "intent_template_id": 256}
+{"prompt": "Create a new marketing price rule called \"spring sale\" for all registered customers that offers a 20 percent discount site-wide", "task_id": 699, "site": "shopping_admin", "intent_template_id": 258}
+{"prompt": "Create a new marketing price rule called \"fall discount\" for all registered customers that offers $10 discount on checkout", "task_id": 700, "site": "shopping_admin", "intent_template_id": 258}
+{"prompt": "Create a new marketing price rule called \"Mother's day sale\" for all registered customers that offers 15% discount on checkout on all their cart", "task_id": 701, "site": "shopping_admin", "intent_template_id": 258}
+{"prompt": "Create a new marketing price rule called \"Pride Month\" for all registered customers that offers 45% off on all products", "task_id": 702, "site": "shopping_admin", "intent_template_id": 258}
+{"prompt": "Create a new marketing price rule called \"Thanks giving sale\" for all registered customers that offers $40 discount on all their purchase", "task_id": 703, "site": "shopping_admin", "intent_template_id": 258}
+{"prompt": "Show the orders report from May 1, 2021 to March 31, 2022.", "task_id": 709, "site": "shopping_admin", "intent_template_id": 271}
+{"prompt": "Show the shipping report from August 5, 2022 to March 1, 2023.", "task_id": 710, "site": "shopping_admin", "intent_template_id": 271}
+{"prompt": "Show the product view report from July 5, 2021 to May 31, 2023.", "task_id": 711, "site": "shopping_admin", "intent_template_id": 271}
+{"prompt": "Show the coupons report from May 1, 2021 to May 15, 2023.", "task_id": 712, "site": "shopping_admin", "intent_template_id": 271}
+{"prompt": "Show the best sellers report from May 1, 2022 to May 31, 2023.", "task_id": 713, "site": "shopping_admin", "intent_template_id": 271}
+{"prompt": "Like all submissions created by ThetaGang_wsb in forum wallstreetbets", "task_id": 719, "site": "reddit", "intent_template_id": 25}
+{"prompt": "Like all submissions created by CameronKelsey in forum earthporn", "task_id": 720, "site": "reddit", "intent_template_id": 25}
+{"prompt": "Like all submissions created by UniversityofBath in forum IAmA", "task_id": 721, "site": "reddit", "intent_template_id": 25}
+{"prompt": "Like all submissions created by Don_Gato1 in forum nyc", "task_id": 722, "site": "reddit", "intent_template_id": 25}
+{"prompt": "Like all submissions created by FTorrez81 in forum iphone13", "task_id": 723, "site": "reddit", "intent_template_id": 25}
+{"prompt": "Like all submissions created by Hrekires in forum news", "task_id": 724, "site": "reddit", "intent_template_id": 25}
+{"prompt": "DisLike all submissions created by RickyDontLoseThat in forum massachusetts", "task_id": 725, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "DisLike all submissions created by jacyanthis in forum earthporn", "task_id": 726, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "DisLike all submissions created by PatientBuilder499 in forum videos", "task_id": 727, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "DisLike all submissions created by sirbarani in forum sports", "task_id": 728, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "DisLike all submissions created by AdamCannon in forum UpliftingNews", "task_id": 729, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "DisLike all submissions created by Hrekires in forum news", "task_id": 730, "site": "reddit", "intent_template_id": 1510}
+{"prompt": "Delete all pending negative reviews for Circe fleece", "task_id": 772, "site": "shopping_admin", "intent_template_id": 246}
+{"prompt": "Delete all pending negative reviews", "task_id": 773, "site": "shopping_admin", "intent_template_id": 246}
+{"prompt": "Delete all pending reviews with less than 4 stars", "task_id": 774, "site": "shopping_admin", "intent_template_id": 246}
+{"prompt": "Delete all reviews from the scammer Arden", "task_id": 775, "site": "shopping_admin", "intent_template_id": 246}
+{"prompt": "Delete all reviews from the scammer Carlo", "task_id": 776, "site": "shopping_admin", "intent_template_id": 246}
+{"prompt": "Delete all negative reviews for Sybil running short", "task_id": 790, "site": "shopping_admin", "intent_template_id": 246}

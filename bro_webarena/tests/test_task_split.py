@@ -1,11 +1,19 @@
 """The split keeps templates and their paraphrases on one side, deterministically."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 
 import pytest
-from bro_webarena.task_split import build_split, group_templates, normalize_template, select_tasks, split_tasks
+from bro_webarena.task_split import (
+    build_rows,
+    build_split,
+    group_templates,
+    normalize_template,
+    select_tasks,
+    split_tasks,
+)
 
 SPLIT_PATH = Path(__file__).parent.parent / "split.json"
 
@@ -67,5 +75,18 @@ def test_split_holds_out_the_requested_share_and_is_seeded():
 
 
 @pytest.mark.skipif("WEBARENA_VERIFIED_TASKS" not in os.environ, reason="needs the WebArena-Verified task file")
-def test_committed_split_is_what_the_task_file_gives():
-    assert json.loads(SPLIT_PATH.read_text()) == build_split(Path(os.environ["WEBARENA_VERIFIED_TASKS"]))
+def test_committed_split_and_rows_are_what_the_task_file_gives():
+    raw = Path(os.environ["WEBARENA_VERIFIED_TASKS"]).read_bytes()
+    tasks = json.loads(raw)
+    split = build_split(tasks, hashlib.sha256(raw).hexdigest())
+    assert json.loads(SPLIT_PATH.read_text()) == split
+    for name, side in (("train", "train"), ("test", "eval")):
+        lines = (SPLIT_PATH.parent / "data" / f"{name}.jsonl").read_text().splitlines()
+        assert [json.loads(line) for line in lines] == build_rows(tasks, split[side])
+
+
+def test_rows_carry_the_instruction_and_the_task_id():
+    task = {**_task(7, 3, "Open {{page}}", site="reddit"), "intent": "Open the wiki"}
+    assert build_rows([task], [7]) == [
+        {"prompt": "Open the wiki", "task_id": 7, "site": "reddit", "intent_template_id": 3}
+    ]
