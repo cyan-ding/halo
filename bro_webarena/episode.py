@@ -21,6 +21,9 @@ from bro_webarena.scoring import Task
 WINDOW = {"width": 1440, "height": 1100}
 # The message Bro ends a run with when the planner's replies stop parsing: the policy's failure, not the site's.
 _UNPARSED_REPLIES = "model produced no valid actions"
+# Bro's hint after a reply it could not parse names its own free-text finish; the benchmark's is in the system prompt.
+_BRO_FINISH_HINT = 'reply done "answer"'
+_FINISH_HINT = "reply with a done line"
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,8 @@ class PromptRelay:
     async def complete(
         self, system: str, user: str, stop: list[str] | None = None, image_b64: str | None = None
     ) -> Completion:
-        await self.prompts.put(user.replace(BRO_FINAL_STEP_SUFFIX, FINAL_STEP_SUFFIX))
+        user = user.replace(BRO_FINAL_STEP_SUFFIX, FINAL_STEP_SUFFIX).replace(_BRO_FINISH_HINT, _FINISH_HINT)
+        await self.prompts.put(user)
         return Completion(text=await self._replies.get())
 
     def reply(self, text: str) -> None:
@@ -64,7 +68,7 @@ class Episode:
 
     @classmethod
     async def open(cls, browser: Browser, task: Task, trace_path: Path, max_steps: int) -> "Episode":
-        """Start the run. Requests to any host but the task's site are refused, so the run cannot leave it."""
+        """Start the run. Requests to any address but the task's site are refused, so the run cannot leave it."""
         context = await browser.new_context(
             record_har_path=str(trace_path),
             extra_http_headers={task.site.login_header: task.site.login},
@@ -72,10 +76,15 @@ class Episode:
             locale="en-US",
             reduced_motion="reduce",
         )
-        host = urlsplit(task.site.url).hostname
-        await context.route(lambda url: urlsplit(url).hostname != host, lambda route: route.abort())
-        page = await context.new_page()
-        await prepare_page(page)
+        try:
+            # Host and port: the sites of one machine differ only in their port.
+            site = urlsplit(task.site.url).netloc
+            await context.route(lambda url: urlsplit(url).netloc != site, lambda route: route.abort())
+            page = await context.new_page()
+            await prepare_page(page)
+        except BaseException:
+            await context.close()
+            raise
         return cls(task, context, page, trace_path, max_steps)
 
     async def next_prompt(self) -> str | None:

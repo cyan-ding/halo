@@ -147,7 +147,13 @@ class BroWebArenaEnvironment(AsyncEnvironmentBase):
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(base_url=self.worker_url, timeout=self.worker_timeout)
+            # No pooled connections: a planner call sits between two requests of an episode, long enough for the
+            # worker to drop an idle one just as it is reused.
+            self._client = httpx.AsyncClient(
+                base_url=self.worker_url,
+                timeout=self.worker_timeout,
+                limits=httpx.Limits(max_keepalive_connections=0),
+            )
         return self._client
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:

@@ -110,6 +110,19 @@ def test_the_last_step_asks_for_a_done_line_in_the_benchmarks_format(client):
     client.delete(f"/episodes/{turn['episode_id']}")
 
 
+def test_an_unparsed_reply_is_answered_with_the_benchmarks_finish_format(client):
+    turn = _reply(client, _start(client), "I think the page is already open.")
+    assert "reply with a done line" in turn["prompt"]
+    assert 'reply done "answer"' not in turn["prompt"]
+    client.delete(f"/episodes/{turn['episode_id']}")
+
+
+def test_another_port_of_the_sites_host_is_refused(client):
+    turn = _reply(client, _start(client), "goto http://127.0.0.1:9/")
+    assert "chrome-error://" in turn["prompt"].split("Page:")[1].splitlines()[0]
+    client.delete(f"/episodes/{turn['episode_id']}")
+
+
 def test_a_request_off_the_site_is_refused(client):
     turn = _reply(client, _start(client), "goto https://example.com")
     assert "chrome-error://" in turn["prompt"].split("Page:")[1].splitlines()[0]
