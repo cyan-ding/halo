@@ -107,6 +107,12 @@ def build_rows(tasks: list[dict], task_ids: list[int]) -> list[dict]:
     ]
 
 
+def is_read_only(task: dict) -> bool:
+    """Whether the task asks to look something up or open a page, so that no rollout of it changes its site."""
+    answer = next(check for check in task["eval"] if check["evaluator"] == "AgentResponseEvaluator")
+    return answer["expected"]["task_type"] in ("retrieve", "navigate")
+
+
 def build_split(tasks: list[dict], source_sha256: str) -> dict:
     """Return the split record of a task file's tasks, with the file's digest."""
     selected = select_tasks(tasks)
@@ -136,6 +142,11 @@ def main() -> None:
     for name, side in (("train", "train"), ("test", "eval")):
         rows = build_rows(tasks, split[side])
         (args.rows / f"{name}.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    # The training tasks that leave their site as it was: concurrent rollouts of them cannot disturb each other.
+    by_id = {task["task_id"]: task for task in tasks}
+    rows = build_rows(tasks, [task_id for task_id in split["train"] if is_read_only(by_id[task_id])])
+    (args.rows / "read_only").mkdir(exist_ok=True)
+    (args.rows / "read_only" / "train.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
 if __name__ == "__main__":

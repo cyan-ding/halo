@@ -10,6 +10,7 @@ from bro_webarena.task_split import (
     build_rows,
     build_split,
     group_templates,
+    is_read_only,
     normalize_template,
     select_tasks,
     split_tasks,
@@ -87,6 +88,16 @@ def test_committed_split_and_rows_are_what_the_task_file_gives():
     for name, side in (("train", "train"), ("test", "eval")):
         lines = (SPLIT_PATH.parent / "data" / f"{name}.jsonl").read_text().splitlines()
         assert [json.loads(line) for line in lines] == build_rows(tasks, split[side])
+
+
+def test_a_task_is_read_only_unless_it_asks_for_a_change():
+    def task(operation):
+        answer = {"evaluator": "AgentResponseEvaluator", "expected": {"task_type": operation}}
+        return {"eval": [answer, {"evaluator": "NetworkEventEvaluator", "expected": {"url": "x"}}]}
+
+    assert is_read_only(task("retrieve"))
+    assert is_read_only(task("navigate"))
+    assert not is_read_only(task("mutate"))
 
 
 def test_rows_carry_the_instruction_and_the_task_id():

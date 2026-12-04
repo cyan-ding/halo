@@ -11,8 +11,10 @@
 model_name_or_path: /root/models/qwen4-35b-a3b-exp
 attn_implementation: sdpa
 
-# --- Parallelism (2 train GPUs, 128 routed experts each) ---
-expert_parallel_size: 2
+# --- Parallelism (2 train GPUs: pure data-parallel, ZeRO-2; each GPU holds the 71 GB model) ---
+# At expert_parallel_size 2 the first weight push did not get past the first layer's expert gather in four minutes.
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
 
 # --- LoRA (attention and GatedDeltaNet projections) ---
 use_peft: true
@@ -35,14 +37,15 @@ max_turns: 25                # Bro's step budget: one planner call per step
 environment_kwargs:
   step_penalty: 0.01         # a solved episode scores 1 - 0.01 x steps; an unsolved one 0 at any length
 
-# --- Dataset (327 training tasks; the 148 held-out ones are the test split; built by bro_webarena/task_split.py) ---
-dataset: blueplus/bro-webarena-tasks
+# --- Dataset (built by bro_webarena/task_split.py): the 166 training tasks that leave their site unchanged. Eight
+# rollouts of a task run at once under one account, so a task that changes the site would disturb its own group. ---
+dataset: blueplus/bro-webarena-tasks:read_only
 context_fields:
 - task_id
 
 # --- Ray workers ---
 rollout_actor_budget: 32
-max_concurrent_rollouts: 24  # = eval_rollout_batch_size: the eval round must fit one wave
+max_concurrent_rollouts: 16  # = eval_rollout_batch_size: the eval round must fit one wave
 
 # --- Rollout server (SGLang) ---
 rollout_backend: sglang
@@ -78,12 +81,12 @@ num_generations_eval: 1
 # --- Training ---
 per_device_train_batch_size: 1  # one row per micro-batch: this family's SDPA attention refuses packed micro-batches
 per_device_eval_batch_size: 1
-eval_rollout_batch_size: 24
-gradient_accumulation_steps: 24  # dp 2 x 24 = 48 episodes per step: six tasks, eight rollouts each
-max_steps: 200
-learning_rate: 3.0e-06
+eval_rollout_batch_size: 16
+gradient_accumulation_steps: 16  # dp 2 x 16 = 32 episodes per step: four tasks, eight rollouts each
+max_steps: 120
+learning_rate: 1.0e-05
 lr_scheduler_type: cosine
-warmup_steps: 10
+warmup_steps: 5
 
 # --- Optimization ---
 moe_balancing: none          # a router bias update is never synced to the rollout server
@@ -93,13 +96,11 @@ fp32_grad_reduce: true
 
 # --- Output ---
 output_dir: checkpoints/bro-webarena-qwen4-35b-a3b-lora
-save_steps: 20
+save_steps: 10
 save_total_limit: 6
 
-# --- Eval (the held-out templates, one rollout per task) ---
-eval_strategy: steps
-eval_steps: 20
-eval_on_start: true
+# --- Eval: off in training. The held-out tasks are scored afterwards with bro_webarena/evaluate.py or drive.py. ---
+eval_strategy: "no"
 
 # --- Logging ---
 logging_steps: 1
