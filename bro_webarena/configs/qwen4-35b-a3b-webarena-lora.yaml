@@ -76,8 +76,7 @@ mask_truncated_completions: false  # running out of steps is a real failure
 num_generations_eval: 1
 
 # --- Training ---
-per_device_train_batch_size: 1
-packed_microbatch_tokens: 12288
+per_device_train_batch_size: 1  # one row per micro-batch: this family's SDPA attention refuses packed micro-batches
 per_device_eval_batch_size: 1
 eval_rollout_batch_size: 24
 gradient_accumulation_steps: 24  # dp 2 x 24 = 48 episodes per step: six tasks, eight rollouts each
