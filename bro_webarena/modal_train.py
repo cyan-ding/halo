@@ -1,6 +1,7 @@
 """Launches a Halo training script from this checkout on Modal GPUs.
 
-    modal run bro_webarena/modal_train.py --config bro_webarena/configs/qwen4-35b-a3b-sft-smoke.yaml
+    modal run bro_webarena/modal_train.py::stage_qwen4      # once: download the Qwen4 release to the volume, no GPU
+    modal run --detach bro_webarena/modal_train.py --config bro_webarena/configs/qwen4-35b-a3b-sft-smoke.yaml
 
 The Halo image carries its own copy of Halo at /workspace; this mounts the checkout at /checkout and runs from
 there, so the checkout's Halo and `bro_webarena` are what trains. Model files and caches live on a Modal volume.
@@ -33,6 +34,7 @@ image = (
             "TMPDIR": f"{DATA_ROOT}/tmp",
             "HALO_DATA_ROOT": DATA_ROOT,
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            "HF_XET_HIGH_PERFORMANCE": "1",
         }
     )
     .add_local_dir(REPOSITORY, CHECKOUT, ignore=[".git", "**/__pycache__", "checkpoints", ".env*"])
@@ -43,13 +45,18 @@ def _run(*command: str) -> None:
     subprocess.run(command, cwd=CHECKOUT, check=True)
 
 
+@app.function(image=image, cpu=16, memory=32768, volumes={DATA_ROOT: volume}, timeout=4 * 3600)
+def stage_qwen4() -> None:
+    """Download the Qwen4 release to the volume, resuming a partial copy. Runs without a GPU: it is 113 GB."""
+    _run("hf", "download", QWEN4_RELEASE, "--local-dir", QWEN4_SNAPSHOT, "--max-workers", "16")
+    volume.commit()
+
+
 @app.function(image=image, gpu="B200:2", cpu=16, memory=196608, volumes={DATA_ROOT: volume}, timeout=2 * 3600)
 def train(script: str, config: str, nproc: int, prepare_qwen4: bool) -> None:
-    """Run `script` on `config` under torchrun; `prepare_qwen4` first downloads and relabels the Qwen4 release."""
+    """Run `script` on `config` under torchrun; `prepare_qwen4` first relabels the staged Qwen4 release."""
     os.makedirs(f"{DATA_ROOT}/tmp", exist_ok=True)
     if prepare_qwen4:
-        _run("hf", "download", QWEN4_RELEASE, "--local-dir", QWEN4_SNAPSHOT)
-        volume.commit()
         _run("python", "bro_webarena/qwen4_checkpoint.py", QWEN4_SNAPSHOT, QWEN4_PREPARED)
     _run("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv")
     _run("torchrun", f"--nproc_per_node={nproc}", script, config)
