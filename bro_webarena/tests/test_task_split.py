@@ -51,6 +51,10 @@ def test_select_tasks_drops_other_and_multi_site_tasks():
     assert [task["task_id"] for task in select_tasks(tasks)] == [1]
 
 
+def test_select_tasks_drops_tasks_no_evaluator_can_score():
+    assert select_tasks([_task(699, 1, "a"), _task(5, 1, "a")]) == [_task(5, 1, "a")]
+
+
 def test_paraphrased_templates_form_one_group():
     assert [0, 1] in group_templates(_tasks())
 

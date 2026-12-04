@@ -11,6 +11,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 SITES = ("shopping", "shopping_admin", "reddit")
+# Tasks whose evaluator in webarena-verified 1.2.3 raises whatever the answer, so no episode on them can be scored.
+UNJUDGEABLE_TASKS = (699, 700)
 EVAL_FRACTION = 0.3
 SEED = 0
 # Two templates whose wording matches at least this closely are one group: a paraphrase of a training
@@ -28,8 +30,12 @@ def normalize_template(template: str) -> str:
 
 
 def select_tasks(tasks: list[dict], sites: tuple[str, ...] = SITES) -> list[dict]:
-    """Return the tasks that run on exactly one of `sites`."""
-    return [task for task in tasks if len(task["sites"]) == 1 and task["sites"][0] in sites]
+    """Return the tasks that run on exactly one of `sites`, without the `UNJUDGEABLE_TASKS`."""
+    return [
+        task
+        for task in tasks
+        if len(task["sites"]) == 1 and task["sites"][0] in sites and task["task_id"] not in UNJUDGEABLE_TASKS
+    ]
 
 
 def group_templates(tasks: list[dict], threshold: float = TEMPLATE_SIMILARITY) -> list[list[int]]:

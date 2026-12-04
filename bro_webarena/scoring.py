@@ -53,15 +53,21 @@ class Scorer:
         return Task(task_id=task_id, intent=task.intent, site=self._sites[names[0]], start_url=start_url)
 
     def score(self, task_id: int, answer: str | None, trace_path: Path) -> Score:
-        """Judge `answer`, the text of the episode's `done` line (`None` when it ended without one)."""
+        """Judge `answer`, the text of the episode's `done` line (`None` when it ended without one).
+
+        An answer the evaluator raises on is a failure: it raises, for one, on data given for a task that has none.
+        The episode is invalid only when the evaluator raises with no answer too, so the fault is not the answer's.
+        """
         entries = json.loads(trace_path.read_text())["log"]["entries"] if trace_path.exists() else []
         if not entries:
             return Score(success=False, invalid=True, detail="the browser recorded no request")
-        result = self._verified.evaluate_task(
-            task_id=task_id,
-            agent_response=parse_finish(answer) if answer is not None else None,
-            network_trace=NetworkTrace.from_har(trace_path),
-        )
-        if result.status == EvalStatus.ERROR:
-            return Score(success=False, invalid=True, detail=result.error_msg or "the evaluator raised")
-        return Score(success=result.score >= 1.0)
+        trace = NetworkTrace.from_har(trace_path)
+        response = parse_finish(answer) if answer is not None else None
+        result = self._verified.evaluate_task(task_id=task_id, agent_response=response, network_trace=trace)
+        if result.status != EvalStatus.ERROR:
+            return Score(success=result.score >= 1.0)
+        if response is not None:
+            unanswered = self._verified.evaluate_task(task_id=task_id, agent_response=None, network_trace=trace)
+            if unanswered.status != EvalStatus.ERROR:
+                return Score(success=False, detail="the evaluator raised on the answer")
+        return Score(success=False, invalid=True, detail=result.error_msg or "the evaluator raised")
