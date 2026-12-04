@@ -30,8 +30,8 @@ environment_kwargs:
   worker_url: "http://localhost:8010"
   step_penalty: 0.01         # a solved episode scores 1 - 0.01 x steps; an unsolved one 0 at any length
 
-# --- Dataset (327 training tasks; the 148 held-out ones are the test split) ---
-dataset: bro_webarena/data
+# --- Dataset (327 training tasks; the 148 held-out ones are the test split; built by bro_webarena/task_split.py) ---
+dataset: blueplus/bro-webarena-tasks
 context_fields:
 - task_id
 
