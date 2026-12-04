@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from bro_webarena.qwen4_checkpoint import prepare_checkpoint, to_qwen4_exp, to_release
+from bro_webarena.qwen4_checkpoint import prepare_checkpoint, to_qwen4_exp, to_release, to_stock_processor
 
 RELEASE_CONFIG = {
     "architectures": ["Qwen4MoeForConditionalGeneration"],
@@ -47,6 +47,24 @@ def test_a_config_already_relabelled_is_refused():
         to_qwen4_exp(to_qwen4_exp(RELEASE_CONFIG))
 
 
+PREPROCESSOR = {
+    "patch_size": 16,
+    "processor_class": "Qwen4VLProcessor",
+    "image_processor_type": "Qwen2VLImageProcessorFast",
+    "auto_map": {"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"},
+}
+
+
+def test_a_preprocessor_config_names_the_stock_processor_and_no_remote_code():
+    assert to_stock_processor(PREPROCESSOR) == {
+        "patch_size": 16,
+        "processor_class": "Qwen3VLProcessor",
+        "image_processor_type": "Qwen2VLImageProcessorFast",
+    }
+    with pytest.raises(ValueError, match="processor_class"):
+        to_stock_processor({**PREPROCESSOR, "processor_class": "Qwen3VLProcessor"})
+
+
 def _snapshot(tmp_path):
     source = tmp_path / "snapshot"
     (source / "tokenizer-compat").mkdir(parents=True)
@@ -55,6 +73,10 @@ def _snapshot(tmp_path):
     (source / "generation_config.json").write_text("{}")
     (source / "tokenizer_config.json").write_text('{"tokenizer_class": "Qwen4Tokenizer"}')
     (source / "tokenization_qwen4.py").write_text("raise ImportError")
+    (source / "processing_qwen4.py").write_text("raise ImportError")
+    (source / "processor_config.json").write_text('{"processor_class": "Qwen4VLProcessor"}')
+    for name in ("preprocessor_config.json", "video_preprocessor_config.json"):
+        (source / name).write_text(json.dumps(PREPROCESSOR))
     (source / "tokenizer-compat" / "tokenizer_config.json").write_text('{"tokenizer_class": "TokenizersBackend"}')
     (source / "tokenizer-compat" / "tokenizer.json").write_text("{}")
     return source
@@ -67,12 +89,15 @@ def test_the_prepared_directory_links_weights_and_swaps_the_tokenizer(tmp_path):
     weights = output / "model-00001-of-00033.safetensors"
     assert weights.is_symlink() and weights.read_bytes() == b"weights"
     assert json.loads((output / "tokenizer_config.json").read_text()) == {"tokenizer_class": "TokenizersBackend"}
+    assert "auto_map" not in json.loads((output / "video_preprocessor_config.json").read_text())
     assert sorted(path.name for path in output.iterdir()) == [
         "config.json",
         "generation_config.json",
         "model-00001-of-00033.safetensors",
+        "preprocessor_config.json",
         "tokenizer.json",
         "tokenizer_config.json",
+        "video_preprocessor_config.json",
     ]
     assert json.loads((source / "config.json").read_text()) == RELEASE_CONFIG
 

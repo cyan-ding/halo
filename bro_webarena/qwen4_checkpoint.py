@@ -2,8 +2,9 @@
 
 The release is the `qwen4_exp` architecture (Qwen3.8-Flash-Next's) under new names: transformers 5.26 defines every
 `Qwen4Moe*` class as an unchanged subclass of its `Qwen4Exp*` one, and the weights carry the same tensor names. So
-the prepared directory links the release's files, relabels `config.json` to the `qwen4_exp` names, and puts the
-release's stock-tokenizer files (`tokenizer-compat/`) in place of the tiktoken tokenizer, which needs remote code.
+the prepared directory links the release's files and relabels `config.json` to the `qwen4_exp` names. The release's
+tokenizer and processor are remote code, so its stock-tokenizer files (`tokenizer-compat/`) take the tokenizer's
+place and the image and video preprocessor configs name the stock processor that Qwen3.8-Flash-Next's name.
 
     python bro_webarena/qwen4_checkpoint.py <snapshot directory of the release> <output directory>
 """
@@ -23,8 +24,17 @@ MODEL_TYPES = {
 }
 ARCHITECTURES = {"Qwen4MoeForConditionalGeneration": "Qwen4ExpForConditionalGeneration"}
 COMPAT_TOKENIZER_DIR = "tokenizer-compat"
-# The release's own tokenizer: remote code over tiktoken, replaced by the files of COMPAT_TOKENIZER_DIR.
-REMOTE_TOKENIZER_FILES = ("tokenizer_config.json", "tokenization_qwen4.py", "encoding_qwen4.py", "tiktoken.model")
+# Left out: the release's remote-code tokenizer and processor, replaced by COMPAT_TOKENIZER_DIR and PROCESSOR_CLASSES.
+REMOTE_CODE_FILES = (
+    "tokenizer_config.json",
+    "tokenization_qwen4.py",
+    "encoding_qwen4.py",
+    "tiktoken.model",
+    "processor_config.json",
+    "processing_qwen4.py",
+)
+PREPROCESSOR_CONFIGS = ("preprocessor_config.json", "video_preprocessor_config.json")
+PROCESSOR_CLASSES = {"Qwen4VLProcessor": "Qwen3VLProcessor"}
 
 
 def relabel_config(config: dict, names: dict[str, str], architectures: dict[str, str]) -> dict:
@@ -46,6 +56,18 @@ def relabel_config(config: dict, names: dict[str, str], architectures: dict[str,
     return relabelled
 
 
+def to_stock_processor(config: dict) -> dict:
+    """Return a preprocessor config naming the stock processor class, without its pointer to remote code.
+
+    Raises `ValueError` when it names another processor than the release's.
+    """
+    name = config["processor_class"]
+    if name not in PROCESSOR_CLASSES:
+        raise ValueError(f"processor_class {name!r} is not one of {sorted(PROCESSOR_CLASSES)}")
+    stock = {key: value for key, value in config.items() if key != "auto_map"}
+    return {**stock, "processor_class": PROCESSOR_CLASSES[name]}
+
+
 def to_qwen4_exp(config: dict) -> dict:
     """Return the release's config under the `qwen4_exp` names."""
     return relabel_config(config, MODEL_TYPES, ARCHITECTURES)
@@ -61,19 +83,22 @@ def to_release(config: dict) -> dict:
 def prepare_checkpoint(source: Path, output: Path) -> None:
     """Fill `output` (which must not exist) from the release snapshot at `source`.
 
-    Every file but the config and the tokenizer is a symlink to the snapshot's, so the weights are not copied.
+    The weights are symlinks to the snapshot's, so they are not copied; the configs and the tokenizer are written.
     """
     compat = source / COMPAT_TOKENIZER_DIR
     if not compat.is_dir():
         raise FileNotFoundError(f"{source} holds no {COMPAT_TOKENIZER_DIR}/: it is not a snapshot of {RELEASE}")
-    config = to_qwen4_exp(json.loads((source / "config.json").read_text()))
+    written = {"config.json": to_qwen4_exp(json.loads((source / "config.json").read_text()))}
+    for name in PREPROCESSOR_CONFIGS:
+        written[name] = to_stock_processor(json.loads((source / name).read_text()))
     output.mkdir(parents=True)
     for path in sorted(source.iterdir()):
-        if path.is_file() and path.name != "config.json" and path.name not in REMOTE_TOKENIZER_FILES:
+        if path.is_file() and path.name not in written and path.name not in REMOTE_CODE_FILES:
             os.symlink(path.resolve(), output / path.name)
     for path in sorted(compat.iterdir()):
         shutil.copyfile(path, output / path.name)
-    (output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    for name, config in written.items():
+        (output / name).write_text(json.dumps(config, indent=2) + "\n")
 
 
 def main() -> None:
