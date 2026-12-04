@@ -191,7 +191,14 @@ def test_a_row_without_a_task_id_is_refused(worker):
 
 
 @pytest.mark.cpu
-def test_construction_refuses_a_missing_worker_and_a_penalty_that_outweighs_success(worker):
+def test_the_worker_address_falls_back_to_the_launch_environment(worker, monkeypatch):
+    monkeypatch.setenv("BRO_WEBARENA_WORKER_URL", f"http://127.0.0.1:{worker.server_port}/")
+    assert BroWebArenaEnvironment().worker_url == f"http://127.0.0.1:{worker.server_port}"
+
+
+@pytest.mark.cpu
+def test_construction_refuses_a_missing_worker_and_a_penalty_that_outweighs_success(worker, monkeypatch):
+    monkeypatch.delenv("BRO_WEBARENA_WORKER_URL", raising=False)
     with pytest.raises(ValueError, match="worker_url"):
         BroWebArenaEnvironment()
     with pytest.raises(ValueError, match="step_penalty"):

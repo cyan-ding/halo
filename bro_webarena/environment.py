@@ -3,6 +3,7 @@
 Importing this module registers the environment as `bro_webarena`.
 """
 
+import os
 from collections.abc import Sequence
 from typing import Any
 
@@ -16,6 +17,8 @@ from halo.environments.registry import register_environment
 from halo.inference.response import ENGINE_CUT_FINISH_REASONS
 
 ENVIRONMENT_TYPE = "bro_webarena"
+# Where the worker runs, for a run whose config names none: the address differs at every launch of its host.
+WORKER_URL_VARIABLE = "BRO_WEBARENA_WORKER_URL"
 # Dataset column, and row-context key, of the WebArena-Verified task an episode runs.
 TASK_ID_KEY = "task_id"
 
@@ -43,10 +46,11 @@ class BroWebArenaEnvironment(AsyncEnvironmentBase):
         """`step_penalty` is what each step of a solved episode costs; an unsolved one scores 0 at any length, so
         the penalty never pays for giving up early."""
         super().__init__(**kwargs)
+        worker_url = worker_url or os.environ.get(WORKER_URL_VARIABLE)
         if not worker_url:
             raise ValueError(
-                "BroWebArenaEnvironment needs worker_url, the address of a running bro_webarena.worker: set "
-                "environment_kwargs.worker_url."
+                "BroWebArenaEnvironment needs the address of a running bro_webarena.worker: set "
+                f"environment_kwargs.worker_url, or {WORKER_URL_VARIABLE} in the launch environment."
             )
         if not 0 <= step_penalty * self.max_turns < 1:
             raise ValueError(
@@ -66,7 +70,8 @@ class BroWebArenaEnvironment(AsyncEnvironmentBase):
         except httpx.HTTPError as error:
             raise RuntimeError(
                 f"no bro_webarena worker answered at {self.worker_url}/health ({error}): start one with "
-                "`uvicorn bro_webarena.worker:build_app --factory` and point environment_kwargs.worker_url at it."
+                f"`uvicorn bro_webarena.worker:build_app --factory` and point environment_kwargs.worker_url or "
+                f"{WORKER_URL_VARIABLE} at it."
             ) from error
 
     def observation_view(self, messages: Sequence[Message]) -> list[Message]:
