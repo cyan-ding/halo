@@ -2,6 +2,7 @@
 
     modal run bro_webarena/modal_train.py::stage_qwen4      # once: download the Qwen4 release to the volume, no GPU
     modal run --detach bro_webarena/modal_train.py --config bro_webarena/configs/qwen4-35b-a3b-sft-smoke.yaml
+    modal run --detach bro_webarena/modal_train.py::merge_qwen4_adapter --adapter runs/<run>/checkpoint-N --output merged/<name>
 
 The Halo image carries its own copy of Halo at /workspace; this mounts the checkout at /checkout and runs from
 there, so the checkout's Halo and `bro_webarena` are what trains. Model files and caches live on a Modal volume.
@@ -49,6 +50,20 @@ def _run(*command: str) -> None:
 def stage_qwen4() -> None:
     """Download the Qwen4 release to the volume, resuming a partial copy. Runs without a GPU: it is 113 GB."""
     _run("hf", "download", QWEN4_RELEASE, "--local-dir", QWEN4_SNAPSHOT, "--max-workers", "16")
+    volume.commit()
+
+
+@app.function(image=image, cpu=16, memory=65536, volumes={DATA_ROOT: volume}, timeout=4 * 3600)
+def merge_qwen4_adapter(adapter: str, output: str) -> None:
+    """Fold a LoRA adapter trained on the prepared Qwen4 checkpoint into it. Both paths are relative to the volume.
+
+    The merged checkpoint keeps the `qwen4_exp` names, which Halo's rollout servers serve.
+    """
+    _run("python", "bro_webarena/qwen4_checkpoint.py", QWEN4_SNAPSHOT, QWEN4_PREPARED)
+    _run(
+        "python", "scripts/after_training/merge_peft_adapters.py", "--streaming",
+        "--adapter_dir", f"{DATA_ROOT}/{adapter}", "--output_dir", f"{DATA_ROOT}/{output}",
+    )  # fmt: skip
     volume.commit()
 
 
