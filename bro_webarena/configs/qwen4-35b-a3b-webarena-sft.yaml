@@ -1,0 +1,57 @@
+# LoRA SFT of Qwen4-35B-A3B on its own solved WebArena episodes: each row is one of Bro's planner calls from a
+# short solved episode of a training task (bro_webarena/sft_rows.py), with the action lines Bro ran as the target.
+# The composite class and the adapter targets match the GRPO config, so one merge and one server serve either.
+# Launch: modal run --detach bro_webarena/modal_train.py --config <this config>
+
+# --- Model (the directory bro_webarena/qwen4_checkpoint.py prepares) ---
+model_name_or_path: /root/models/qwen4-35b-a3b-exp
+attn_implementation: sdpa
+moe_balancing: none
+
+# --- Dataset: rows on the run's volume; thinking is off in the template, as Bro samples ---
+dataset:
+- /mnt/halo/data/qwen4-webarena-sft-rows.jsonl
+conversation_field: messages
+chat_template: bro_webarena/templates/qwen4-thinking-off.jinja
+force_chat_template: true
+assistant_message_template: "<|im_start|>assistant\n<think></think>"
+
+# --- Parallelism (2 GPUs: pure data-parallel, ZeRO-2; each GPU holds the 71 GB model) ---
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+fp32_grad_reduce: true
+
+# --- LoRA (attention and GatedDeltaNet projections) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj_qkv
+- in_proj_z
+- in_proj_a
+- in_proj_b
+- out_proj
+
+# --- Training ---
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 2
+num_train_epochs: 2.0
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+eval_strategy: "no"
+output_dir: /mnt/halo/runs/qwen4-webarena-sft1
+logging_steps: 5
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
