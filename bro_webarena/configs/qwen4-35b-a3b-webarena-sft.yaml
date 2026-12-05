@@ -1,7 +1,7 @@
 # LoRA SFT of Qwen4-35B-A3B on its own solved WebArena episodes: each row is one of Bro's planner calls from a
 # short solved episode of a training task (bro_webarena/sft_rows.py), with the action lines Bro ran as the target.
-# The episodes come from two rounds of sampled rollouts on the training tasks: the base model's, then those of a
-# model trained on the first round's rows.
+# The episodes come from three rounds of sampled rollouts on the training tasks: the base model's, then those of the
+# model trained on each earlier round's rows.
 # The composite class and the adapter targets match the GRPO config, so one merge and one server serve either.
 # Launch: modal run --detach bro_webarena/modal_train.py --config <this config>
 
@@ -12,7 +12,7 @@ moe_balancing: none
 
 # --- Dataset: rows on the run's volume; thinking is off in the template, as Bro samples ---
 dataset:
-- /mnt/halo/data/qwen4-webarena-sft-rows-r2.jsonl
+- /mnt/halo/data/qwen4-webarena-sft-rows-r3.jsonl
 conversation_field: messages
 chat_template: bro_webarena/templates/qwen4-thinking-off.jinja
 force_chat_template: true
@@ -51,7 +51,7 @@ save_strategy: epoch
 save_total_limit: 2
 save_only_model: true
 eval_strategy: "no"
-output_dir: /mnt/halo/runs/qwen4-webarena-sft2
+output_dir: /mnt/halo/runs/qwen4-webarena-sft3
 logging_steps: 5
 logging_first_step: true
 report_to: none
