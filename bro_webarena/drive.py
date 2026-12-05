@@ -101,11 +101,12 @@ async def drive(args: argparse.Namespace) -> list[dict]:
     if args.api_key_env:
         headers["Authorization"] = f"Bearer {os.environ[args.api_key_env]}"
     limit = asyncio.Semaphore(args.concurrency)
-    # No pooled connections to the worker: a planner call sits between two requests of an episode.
-    worker_limits = httpx.Limits(max_keepalive_connections=0)
+    # No pooled connections: an episode's requests to either side are seconds apart, long enough for a proxy to
+    # drop an idle one just as it is reused.
+    fresh = httpx.Limits(max_keepalive_connections=0)
     async with (
-        httpx.AsyncClient(base_url=args.worker.rstrip("/"), timeout=args.timeout, limits=worker_limits) as worker,
-        httpx.AsyncClient(headers=headers, timeout=args.timeout) as model,
+        httpx.AsyncClient(base_url=args.worker.rstrip("/"), timeout=args.timeout, limits=fresh) as worker,
+        httpx.AsyncClient(headers=headers, timeout=args.timeout, limits=fresh) as model,
     ):
 
         async def bounded(row: dict) -> dict:
