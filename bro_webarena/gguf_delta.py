@@ -29,10 +29,17 @@ CHANGED_TENSOR_TYPES = {
 }
 
 
-def changed_tensors(names: list[str]) -> dict[str, str]:
-    """Return the type of each tensor in `names` that an adapter on the projections changes."""
+def changed_tensors(names: list[str], num_layers: int) -> dict[str, str]:
+    """Return the type of each tensor in `names` that an adapter on the decoder's projections changes.
+
+    Blocks past the decoder's `num_layers` hold the MTP head, which the adapter leaves as it was.
+    """
+    decoder = tuple(f"blk.{layer}." for layer in range(num_layers))
     return {
-        name: kind for name in names for part, kind in CHANGED_TENSOR_TYPES.items() if name.endswith(f".{part}.weight")
+        name: kind
+        for name in names
+        for part, kind in CHANGED_TENSOR_TYPES.items()
+        if name.startswith(decoder) and name.endswith(f".{part}.weight")
     }
 
 
@@ -55,7 +62,8 @@ def build_delta(merged: Path, release: Path, output: Path, llama_cpp: Path) -> N
         full, quantized, types = work / "bf16.gguf", work / "quantized.gguf", work / "types.txt"
         convert = [str(llama_cpp / "convert_hf_to_gguf.py"), str(layout), "--outtype", "bf16", "--outfile", str(full)]
         subprocess.run(["python", *convert], check=True)
-        changed = changed_tensors([tensor.name for tensor in gguf.GGUFReader(full).tensors])
+        names = [tensor.name for tensor in gguf.GGUFReader(full).tensors]
+        changed = changed_tensors(names, config["text_config"]["num_hidden_layers"])
         types.write_text("".join(f"{name}={kind}\n" for name, kind in changed.items()))
         quantize = llama_cpp / "build" / "bin" / "llama-quantize"
         subprocess.run(
