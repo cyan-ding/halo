@@ -56,6 +56,15 @@ The smoke of Dec 6 ran to the end: the trainer's preflight accepted the server, 
 
 The run of Dec 6 trained 80 steps from `/mnt/halo/merged/sft3` in 3 hours 39 minutes, about 2.7 minutes a step and about $85 with the site host. The config's 120 steps would take about 5.5 hours at that rate. The mean training reward per ten steps was 0.29, 0.36, 0.41, 0.29, 0.34, 0.36, 0.39 and 0.37, on a different draw of tasks each step. Checkpoints 30 to 80 are at `/mnt/halo/runs/qwen4-webarena-grpo-sft3`, the step-80 adapter is merged at `/mnt/halo/merged/grpo-sft3`, and the log is `~/bro-results/grpo/logs/run.log` on the server. The held-out result is in the table above: no gain over round three that the three passes can tell from noise.
 
+Why it did not move, from the run's log, its saved rollouts (`completions/` in the run directory, copied to `~/bro-results/grpo/traces/`) and the adapter:
+
+- The update was small. The adapter's weight change (the norm of BA summed over the 190 modules) is 0.14, against 1.98 for the round-three SFT adapter. The peak learning rate was 1e-5 on a cosine to zero over 80 steps; SFT ran 442 steps at 5e-5.
+- Few groups carried a gradient. Of 320 task groups, 137 were all-fail and 67 all-pass, and a step averaged 1.9 groups with a gradient out of 4. Of the 166 tasks, 61 were never solved in the run and 30 always.
+- Each task came up about twice. On the 152 tasks seen at least twice, the solve rate was 37.3% on the first visit and 37.9% on the last; on the 57 whose first visit was mixed, 45.0% and 42.5%. The rise in training reward was the draw of tasks.
+- Of the 1,594 failed episodes, 1,499 ended in `done` with a wrong result and 89 ran out of steps. An action line repeats four or more times in 43% of failed episodes, against 14% of solved ones.
+
+A rerun worth its cost would train on the 75 tasks with mixed outcomes only and at a higher learning rate. That has not been tried.
+
 To launch a run of N steps:
 
 ```bash
