@@ -5,6 +5,11 @@
 
 # --- Model (the merged SFT checkpoint, in the qwen4_exp names the server serves) ---
 model_name_or_path: /mnt/halo/merged/sft3
+# The merged checkpoint carries the SFT run's template, which closes the reasoning block whatever enable_thinking
+# says, and rollout_thinking: false refuses a template that ignores the switch. The release's own template reads it
+# and renders the same prompt at enable_thinking: false; modal_grpo.py serves this file too.
+chat_template: /mnt/halo/models/Qwen4-35B-A3B/tokenizer-compat/chat_template.jinja
+force_chat_template: true
 attn_implementation: sdpa
 
 # --- Parallelism (2 train GPUs: pure data-parallel, ZeRO-2; each GPU holds the 71 GB model) ---

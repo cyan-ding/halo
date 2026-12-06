@@ -65,11 +65,21 @@ def _healthy() -> bool:
         return False
 
 
-def _start_server(model: str) -> subprocess.Popen:
+def _config_value(config: str, key: str) -> str:
+    """The scalar `key` of the config at `config` in the checkout; raises StopIteration if the config lacks it."""
+    return next(
+        line.split(":", 1)[1].strip()
+        for line in Path(CHECKOUT, config).read_text().splitlines()
+        if line.startswith(f"{key}:")
+    )
+
+
+def _start_server(model: str, chat_template: str) -> subprocess.Popen:
     """Start SGLang on the GPU after the trainer's and return once it is healthy; raises if it exits first."""
     server = subprocess.Popen(
         [
             "/opt/sglang/bin/python3", "-m", "sglang.launch_server", "--model-path", model,
+            "--chat-template", chat_template,
             "--served-model-name", "planner", "--host", "127.0.0.1", "--port", str(PORT), "--tp-size", "1",
             "--mem-fraction-static", "0.85", "--moe-runner-backend", "triton",
         ],
@@ -91,21 +101,20 @@ def _start_server(model: str) -> subprocess.Popen:
     image=image, gpu=f"B200:{TRAIN_GPUS + 1}", cpu=32, memory=327680, volumes={DATA_ROOT: volume}, timeout=8 * 3600
 )
 def grpo(config: str, worker: str, max_steps: int) -> None:
-    """Train `config` against the Bro worker at `worker`; the server serves the config's own model directory."""
+    """Train `config` against the Bro worker at `worker`; the server serves the config's own model directory under
+    the config's own chat template."""
     os.makedirs(f"{DATA_ROOT}/tmp", exist_ok=True)
     subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv"], check=True)
-    model = next(
-        line.split(":", 1)[1].strip()
-        for line in Path(CHECKOUT, config).read_text().splitlines()
-        if line.startswith("model_name_or_path:")
-    )
-    server = _start_server(model)
+    server = _start_server(_config_value(config, "model_name_or_path"), _config_value(config, "chat_template"))
     try:
         # A head started here: a rank that starts Ray itself did not return from ray.init. Its sockets cannot
-        # live on the volume TMPDIR points at, and its dashboard does not start in Modal's sandbox.
+        # live on the volume TMPDIR points at, and its dashboard does not start in Modal's sandbox. Environment
+        # actors inherit the head's environment, not the trainer's, so the worker's address goes to both.
+        environment = {**os.environ, "BRO_WEBARENA_WORKER_URL": worker}
         subprocess.run(
             ["ray", "start", "--head", "--disable-usage-stats", "--include-dashboard=false", "--temp-dir=/tmp/ray"],
             check=True,
+            env=environment,
         )
         command = [
             "torchrun", f"--nproc_per_node={TRAIN_GPUS}", "bro_webarena/train.py", config,
@@ -118,10 +127,9 @@ def grpo(config: str, worker: str, max_steps: int) -> None:
             cwd=CHECKOUT,
             check=True,
             env={
-                **os.environ,
+                **environment,
                 "CUDA_VISIBLE_DEVICES": ",".join(map(str, range(TRAIN_GPUS))),
                 "RAY_ADDRESS": "auto",
-                "BRO_WEBARENA_WORKER_URL": worker,
             },
         )
     finally:
