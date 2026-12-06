@@ -1,4 +1,4 @@
-# Handoff: state on Dec 6, 2026, 02:10 UTC
+# Handoff: state on Dec 6, 2026, 06:40 UTC
 
 Work moved from the Mac to a server on Dec 5 and resumed there. Everything on Modal is stopped, so nothing is billing. This file says what has been measured, what is still open, and how to start each piece.
 
@@ -15,8 +15,11 @@ Three greedy passes over the 146 held-out tasks, bf16 on a Modal B200, sites res
 | SFT round 1 | 30.6% | 45, 43, 46 |
 | SFT round 2 | 36.1% | 52, 55, 51 |
 | SFT round 3 | 36.3% | 52, 53, 54 |
+| GRPO from SFT round 3, 80 steps | 36.8% | 56, 53, 52 |
 
 Round three is level with round two: 159 solved episodes of 438 against 158. It solves 46 tasks in all three passes and averages 13.4 steps per task, 9.2 on the tasks it solves. Its episodes are in `~/bro-results/sft3/` on the server (`qwen4-sft3-test-seed{1,2,3}.jsonl`), not yet in the bucket.
+
+GRPO from round three is level with it too: 161 solved episodes of 438 against 159, inside the spread between passes. It solves 47 tasks in all three passes and averages 13.0 steps per task, 8.6 on the tasks it solves. Its episodes are in `~/bro-results/grpo-sft3/` on the server.
 
 The tuned models take more steps than the base model (14.5 for round one against 9.8 on average), because they keep trying to the 25-step cap on tasks they fail. Solved episodes take about 10 steps.
 
@@ -42,7 +45,7 @@ python bro_webarena/drive.py --worker <worker> --base-url <endpoint> --model pla
 
 The model path must be absolute. A relative `merged/sft3` is read as a Hub repository and the server exits. The server is healthy about five minutes after launch, and a pass takes about six minutes. Stop the server with `modal app stop -y <app id>` and the host with `modal_host.py down <sandbox>` when the passes end: the server otherwise bills for its full `--hours`.
 
-### 2. Online GRPO on Modal (the two-step smoke passes; the full run is not started)
+### 2. Online GRPO on Modal (done: 80 steps from round three)
 
 Modal's network between containers is IPv6 only, and Halo's weight sync refuses IPv6. `bro_webarena/modal_grpo.py` gets around that by running the trainer and the SGLang server in one container on three B200s, so they sync over loopback. No Halo code changes.
 
@@ -51,13 +54,13 @@ The smoke of Dec 6 ran to the end: the trainer's preflight accepted the server, 
 - The merged SFT checkpoint carries the SFT run's chat template, which closes the reasoning block whatever `enable_thinking` says, and `rollout_thinking: false` refuses a template that ignores the switch. The config now sets `chat_template` to the release's own file on the volume, which differs from the SFT one in that single line, and the launcher serves the same file.
 - Ray's environment actors inherit the Ray head's environment, not the trainer's, so they never saw `BRO_WEBARENA_WORKER_URL`. The launcher now passes it to `ray start` too.
 
-The full run does not fit as configured. The two steps took 551 seconds, about 4.6 minutes a step with the first step's warm-up in it. At that rate the config's 120 steps take about 9 hours, past the function's 8-hour timeout, and cost about $205 on three B200s, against about $70 to $80 left on Modal. The earlier estimate of three hours and $57 was wrong. What the remaining credits buy is about 30 steps (2.3 hours, about $52) with one three-pass eval after it. The 60-step GRPO run from the base model did not move the score, so whether 30 steps from the SFT model are worth most of the remaining credits is the participant's call.
+The run of Dec 6 trained 80 steps from `/mnt/halo/merged/sft3` in 3 hours 39 minutes, about 2.7 minutes a step and about $85 with the site host. The config's 120 steps would take about 5.5 hours at that rate. The mean training reward per ten steps was 0.29, 0.36, 0.41, 0.29, 0.34, 0.36, 0.39 and 0.37, on a different draw of tasks each step. Checkpoints 30 to 80 are at `/mnt/halo/runs/qwen4-webarena-grpo-sft3`, the step-80 adapter is merged at `/mnt/halo/merged/grpo-sft3`, and the log is `~/bro-results/grpo/logs/run.log` on the server. The held-out result is in the table above: no gain over round three that the three passes can tell from noise.
 
 To launch a run of N steps:
 
 ```bash
 python bro_webarena/modal_host.py up --hours 8
-modal volume rm -r bro-webarena-halo /runs/qwen4-webarena-grpo-sft3     # the smoke's checkpoint-2 is there
+modal volume rm -r bro-webarena-halo /runs/qwen4-webarena-grpo-sft3     # only to start over: the 80-step run is there
 modal run --detach bro_webarena/modal_grpo.py \
     --config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-sft.yaml \
     --worker <worker> --max-steps <N>
@@ -104,13 +107,13 @@ To set up another machine:
 
 ## Budget
 
-- **Modal:** about $120 to $130 of the $200 cap is spent, by estimate; the Dec 6 session added about $20 (one eval and three smoke attempts). Check the dashboard for the real figure. Three B200s cost about $22.50 an hour, so GRPO costs about $1.70 a step, and a three-pass eval took 37 minutes of one B200, about $5.
+- **Modal:** the Dec 6 session spent about $110 by estimate: about $20 on the round-three eval and three smoke attempts, about $85 on the 80-step GRPO run and about $5 on its merge and eval. The participant said about $200 of credits were left before the GRPO run, which would leave about $110. Check the dashboard for the real figure. Three B200s cost about $22.50 an hour, so GRPO costs about $1 a step, and a three-pass eval takes 20 to 37 minutes of one B200, $3 to $5.
 - **HuggingFace:** about $135 of $150 is spent.
 - **Brev:** $100, not available until next week.
 
 ## Still to do before submission
 
-- Decide between SFT round 2 and round 3, which score the same on the held-out tasks, and whether to spend the remaining Modal credits on a short GRPO run from round three.
+- Decide which model to submit: SFT round 2, SFT round 3 and GRPO from round 3 score the same on the held-out tasks within the spread between passes. Only round 2 has a 2-bit build so far.
 - Measure the 2-bit build on the Mac (item 3).
 - Fill the result fields and `finetune.*` in `competition/submission.yaml`.
 - Publishing waits for the participant's word: datasets and model on HuggingFace, the writeup, the public fork, the X post.
