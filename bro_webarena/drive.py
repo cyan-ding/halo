@@ -58,7 +58,8 @@ async def run_episode(
         turn = (await worker.post("/episodes", json={"task_id": row["task_id"], "max_steps": args.max_steps})).json()
         episode_id = turn["episode_id"]
         while turn["prompt"] is not None:
-            reply = await complete(model, args, turn["system"], turn["prompt"])
+            prompt = turn["prompt"] + args.hints.get(row["task_id"], "")
+            reply = await complete(model, args, args.system or turn["system"], prompt)
             record["prompt_tokens"] += reply["prompt_tokens"]
             record["completion_tokens"] += reply["completion_tokens"]
             if args.keep_turns:
@@ -141,7 +142,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="JSON merged into each chat request; the default closes the reasoning block, as Bro does",
     )
     parser.add_argument("--keep-turns", action="store_true", help="record every prompt and reply")
-    return parser.parse_args(argv)
+    parser.add_argument("--system-file", type=Path, help="system prompt sent in place of the worker's")
+    parser.add_argument(
+        "--hints", type=Path, help='JSONL of {"task_id", "hint"}: text appended to every prompt of that task'
+    )
+    args = parser.parse_args(argv)
+    args.system = args.system_file.read_text() if args.system_file else None
+    hints = args.hints.read_text().splitlines() if args.hints else []
+    args.hints = {row["task_id"]: row["hint"] for row in map(json.loads, hints)}
+    return args
 
 
 def main() -> None:

@@ -65,6 +65,13 @@ Why it did not move, from the run's log, its saved rollouts (`completions/` in t
 
 A rerun worth its cost would train on the 75 tasks with mixed outcomes only and at a higher learning rate. That has not been tried.
 
+Two follow-up measurements on the round-three model, Dec 7 (episodes in `~/bro-results/exp/` on the server):
+
+- Three prompt rules added to the system prompt (answer `not_found` in place of an empty list, reach a category through the menus, filter admin tables with the Filters control) score 57, 54 and 52 on the held-out tasks, 37.2% against 36.3% without them: no gain the passes can tell from noise. The split is by task template, so the patterns the rules came from are all in the training set. The rules are in `~/bro-results/exp/system-rules.txt` and not in `prompts.py`.
+- A hint built from each training task's reference check (the correct final line, and the request the checker looks for) and appended to every prompt lifts the greedy solve count on the 166 read-only training tasks from 69 to 150. Navigation tasks go from 18 to 32 of 44, and retrieval from 49 to 108 of 110, where the hint holds the answer. The hinted model still browses: 15 of its episodes end within two steps against 13 without the hint. That is the teacher on-policy self-distillation needs; no distillation run has been made.
+
+`drive.py` takes `--system-file` and `--hints` for both.
+
 To launch a run of N steps:
 
 ```bash
