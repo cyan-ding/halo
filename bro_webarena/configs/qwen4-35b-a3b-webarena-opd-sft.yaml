@@ -1,0 +1,110 @@
+# On-policy self-distillation from the SFT model: Qwen4-35B-A3B LoRA on WebArena through Bro's harness, SGLang
+# rollouts. The loss is the reverse KL of the policy from itself given each task's hint, on its own fresh rollouts
+# (bro_webarena/opd_trainer.py); the GRPO loss is computed and dropped, so its knobs below only keep the rounds valid.
+# Launch on Modal: bro_webarena/modal_grpo.py --config <this config> --opd-hints bro_webarena/data/read_only/hints.jsonl
+
+# --- Model (the merged SFT checkpoint, in the qwen4_exp names the server serves) ---
+model_name_or_path: /mnt/halo/merged/sft3
+# The merged checkpoint carries the SFT run's template, which closes the reasoning block whatever enable_thinking
+# says, and rollout_thinking: false refuses a template that ignores the switch. The release's own template reads it
+# and renders the same prompt at enable_thinking: false; modal_grpo.py serves this file too.
+chat_template: /mnt/halo/models/Qwen4-35B-A3B/tokenizer-compat/chat_template.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+# --- Parallelism (2 train GPUs: pure data-parallel, ZeRO-2; each GPU holds the 71 GB model) ---
+# At expert_parallel_size 2 the first weight push did not get past the first layer's expert gather in four minutes.
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (attention and GatedDeltaNet projections) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj_qkv
+- in_proj_z
+- in_proj_a
+- in_proj_b
+- out_proj
+
+# --- Environment ---
+environment_type: bro_webarena
+max_turns: 25                # Bro's step budget: one planner call per step
+environment_kwargs:
+  step_penalty: 0.01         # a solved episode scores 1 - 0.01 x steps; an unsolved one 0 at any length
+
+# --- Dataset (built by bro_webarena/task_split.py): the 166 training tasks that leave their site unchanged, the
+# ones bro_webarena/data/read_only/hints.jsonl holds a hint for. ---
+dataset:
+- /checkout/bro_webarena/data/read_only/train.jsonl
+context_fields:
+- task_id
+
+# --- Ray workers ---
+rollout_actor_budget: 32
+max_concurrent_rollouts: 16  # = eval_rollout_batch_size: the eval round must fit one wave
+
+# --- Rollout server (SGLang) ---
+rollout_backend: sglang
+rollout_server_url: "http://127.0.0.1:30000"
+rollout_connection_timeout: 180.0
+request_timeout: 120.0       # one planner call: a 2k-token prompt and at most 400 sampled tokens
+max_retries: 1
+episode_timeout: 1500        # 25 steps of browser work; stays below the NCCL watchdog
+
+# --- Rollout generation ---
+rollout_thinking: false      # Bro samples its planner with the reasoning block closed
+rollout_temperature: 1.0     # on-policy and unfiltered: score centering reads the plain sampler's distribution
+rollout_top_p: 1.0
+rollout_max_tokens: 400      # Bro's own cap on a reply of up to three action lines
+enable_prefetch: true
+
+# --- GRPO objective: KL-free, score centering against the sampler-trainer mismatch ---
+num_generations: 2           # no group signal is read: two rollouts a task put 16 tasks in a step
+use_chunked_grpo_logprobs: true  # required at a 248k vocabulary, and for score centering
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+score_centering_top_k: 16    # raise until score_centering/sampler_head_mass_mean is near 1
+balance_token_mass: false    # refused beside score centering
+scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: false # the hinted teacher has most to say about a task every rollout failed
+top_entropy_quantile: 1.0
+mask_truncated_completions: false  # running out of steps is a real failure
+num_generations_eval: 1
+
+# --- Training ---
+per_device_train_batch_size: 1  # one row per micro-batch: this family's SDPA attention refuses packed micro-batches
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 16
+gradient_accumulation_steps: 16  # dp 2 x 16 = 32 episodes per step: sixteen tasks, two rollouts each
+max_steps: 40
+learning_rate: 5.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 3
+
+# --- Optimization ---
+moe_balancing: none          # a router bias update is never synced to the rollout server
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /mnt/halo/runs/qwen4-webarena-opd-sft3
+save_steps: 10
+save_total_limit: 6
+
+# --- Eval: off in training. The held-out tasks are scored afterwards with bro_webarena/evaluate.py or drive.py. ---
+eval_strategy: "no"
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none

@@ -100,9 +100,10 @@ def _start_server(model: str, chat_template: str) -> subprocess.Popen:
 @app.function(
     image=image, gpu=f"B200:{TRAIN_GPUS + 1}", cpu=32, memory=327680, volumes={DATA_ROOT: volume}, timeout=8 * 3600
 )
-def grpo(config: str, worker: str, max_steps: int) -> None:
+def grpo(config: str, worker: str, max_steps: int, opd_hints: str) -> None:
     """Train `config` against the Bro worker at `worker`; the server serves the config's own model directory under
-    the config's own chat template."""
+    the config's own chat template. With `opd_hints`, a path in the checkout, the run is on-policy
+    self-distillation toward the policy given those hints."""
     os.makedirs(f"{DATA_ROOT}/tmp", exist_ok=True)
     subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv"], check=True)
     server = _start_server(_config_value(config, "model_name_or_path"), _config_value(config, "chat_template"))
@@ -122,6 +123,8 @@ def grpo(config: str, worker: str, max_steps: int) -> None:
         ]  # fmt: skip
         if max_steps:
             command.append(f"--max_steps={max_steps}")
+        if opd_hints:
+            command.append(f"--opd_hints={opd_hints}")
         subprocess.run(
             command,
             cwd=CHECKOUT,
@@ -138,5 +141,5 @@ def grpo(config: str, worker: str, max_steps: int) -> None:
 
 
 @app.local_entrypoint()
-def main(config: str, worker: str, max_steps: int = 0) -> None:
-    grpo.remote(config, worker, max_steps)
+def main(config: str, worker: str, max_steps: int = 0, opd_hints: str = "") -> None:
+    grpo.remote(config, worker, max_steps, opd_hints)
