@@ -1,4 +1,4 @@
-# Handoff: state on Dec 6, 2026, 06:40 UTC
+# Handoff: state on Dec 8, 2026, 22:50 UTC
 
 Work moved from the Mac to a server on Dec 5 and resumed there. Everything on Modal is stopped, so nothing is billing. This file says what has been measured, what is still open, and how to start each piece.
 
@@ -84,7 +84,31 @@ modal run --detach bro_webarena/modal_grpo.py \
 
 `--max-steps` cuts the run short of the config's 120 steps, and the cosine schedule then ends at step N. The config saves every 10 steps. Use a site host of its own for GRPO: an eval on the same host resets the sites between passes and would break rollouts in progress. Watch the run, since a hung container bills until the function's 8-hour timeout, and check `modal app list` after it ends.
 
-### 3. Held-out eval of the 2-bit build (not started)
+### 3. On-policy self-distillation on Modal (one run, collapsed at step 13)
+
+`bro_webarena/opd_trainer.py` trains on the environment's fresh rollouts with one loss: the reverse KL of the policy from itself given the task's hint (`bro_webarena/data/read_only/hints.jsonl`), spliced into the end of each step's prompt. The teacher is the live model, the GRPO loss stays in the sum at weight 0, and no Halo file changes. Launch it as a GRPO run with `--config bro_webarena/configs/qwen4-35b-a3b-webarena-opd-sft.yaml --opd-hints bro_webarena/data/read_only/hints.jsonl`.
+
+The run from round three on Dec 8 (learning rate 5e-5, two rollouts a task, 32 episodes a step) was stopped at step 15:
+
+| Steps | KL per token | Solve rate of the step's episodes | Steps per episode |
+|---|---|---|---|
+| 1 to 3 | 0.18 | 39% | 11.7 |
+| 4 to 7 | 0.10 | 42% | 10.1 |
+| 8 to 10 | 0.17 | 25% | 7.7 |
+| 11 to 12 | 0.04 | 20% | 2.8 |
+| 13 to 15 | 0.01 | 1% | 1.2 |
+
+By step 13 the policy answered `done` on the first page, with a made-up answer on retrieval tasks. Its checkpoint at step 10 is at `runs/qwen4-webarena-opd-sft3/checkpoint-10` on the volume and was not evaluated: the policy was already ending episodes in 4.9 steps at a 25% solve rate. Traces are in `~/bro-results/opd/traces/`.
+
+What the design got wrong, not yet tested by a second run:
+
+- The trainer gives no signal on the `done` line of a task whose hint holds the answer (122 of the 166 tasks). That also removes the decision to stop, so stopping early cost nothing there, and a reply that is only a `done` line leaves the loss. By step 13 a micro-batch held about 3 trained tokens, down from about 110.
+- The teacher is the live model, so it moved with the student and nothing held either in place.
+- The learning rate was the SFT rounds' 5e-5, and the gradient norm tripled once it reached that.
+
+Before another run: train the first tokens of the `done` line and mask only its data, score the teacher with the adapter off so it stays the round-three model, and lower the learning rate. The first smoke run of this trainer hung for an hour on its first step, until the NCCL watchdog fired, because rows with no trained token skipped their gradient collectives on one rank; the weight-0 GRPO loss is the fix. Put a stall check on any wait for a run.
+
+### 4. Held-out eval of the 2-bit build (not started)
 
 This one needs the Mac, since it measures Splash under the 12 GB cap. The build is at `~/bro-models/qwen4-sft2-UD-Q2_K_XL/` on the Mac. Serve it with `splash serve --model local/qwen4-sft2 --model-dir ~/bro-models/qwen4-sft2-UD-Q2_K_XL --max-memory 12G --port 8011`, then run `drive.py` as above with `--base-url http://127.0.0.1:8011/v1 --model local/qwen4-sft2` and a low `--concurrency`. Run the same for Unsloth's base 2-bit build to get the comparison.
 
@@ -123,6 +147,7 @@ To set up another machine:
 
 ## Budget
 
+- **Modal, Dec 8:** about $60 by estimate: about $28 on the smoke run that hung, about $7 on the one that passed, about $23 on the 15 steps and about $2 on the site host. With about $10 on Dec 7, that leaves about $40 of the participant's figure. Check the dashboard.
 - **Modal:** the Dec 6 session spent about $110 by estimate: about $20 on the round-three eval and three smoke attempts, about $85 on the 80-step GRPO run and about $5 on its merge and eval. The participant said about $200 of credits were left before the GRPO run, which would leave about $110. Check the dashboard for the real figure. Three B200s cost about $22.50 an hour, so GRPO costs about $1 a step, and a three-pass eval takes 20 to 37 minutes of one B200, $3 to $5.
 - **HuggingFace:** about $135 of $150 is spent.
 - **Brev:** $100, not available until next week.
