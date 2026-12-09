@@ -1,6 +1,6 @@
 # What the Bro on WebArena work has shown
 
-State on Dec 9, 2026. `HANDOFF.md` beside this file holds the launch commands and where every artifact lives. This file holds what each experiment showed.
+State on Dec 9, 2026, 20:30 UTC. `HANDOFF.md` beside this file holds the launch commands and where every artifact lives. This file holds what each experiment showed.
 
 ## Where we stand
 
@@ -9,10 +9,10 @@ Supervised fine-tuning took Qwen4-35B-A3B from 22.8% to about 36% on the 146 hel
 - **SFT:** it works and has plateaued. Round 1 gave 30.6%, round 2 gave 36.1%, round 3 gave 36.3%.
 - **GRPO:** no gain, from the base model or from the SFT model. The reward is all-or-nothing per episode, and the update was too small to matter.
 - **Hinted teacher:** a strong one. Told the correct ending, the round-3 model solves 150 of 166 training tasks against 69 without the hint.
-- **Online distillation:** its one run collapsed. By step 13 the model answered `done` on the first page. The design had three known flaws, none yet retested.
-- **Budget:** about $40 of Modal credits remain by estimate. The dashboard has the real figure.
+- **Online distillation:** the first run collapsed, answering `done` on the first page by step 13. A second run with a corrected mask and a lower learning rate held steady for the 8 steps the budget allowed. It has no held-out score.
+- **Budget:** the participant reported $13 of Modal credits before the second distillation run, which used about $12.
 
-The open decision is whether to put the remaining credits into a corrected distillation run, or stop and submit one of the three SFT-level models.
+With the credits gone, the submission is one of the three SFT-level models unless more credits arrive.
 
 ## Results
 
@@ -123,7 +123,7 @@ Halo has two other variants that were considered and not run. Its offline self-d
 
 At step 14 the traces show replies such as `done retrieve ["Sarah Miller"]` on the admin dashboard, before any browsing. The KL reaching zero was not success: trained tokens per micro-batch had fallen from about 110 to about 3. The gradient norm rose from about 0.4 to about 1.5 once the learning rate reached its peak.
 
-### Why it collapsed
+### Why the first run collapsed
 
 Three causes are consistent with the evidence. No second run has separated them.
 
@@ -131,12 +131,31 @@ Three causes are consistent with the evidence. No second run has separated them.
 2. **The teacher:** it was the live model. It moved with the student, and with no GRPO term beside it nothing punished a failed episode.
 3. **The learning rate:** a guess, and too high. It was the SFT rounds' 5e-5, chosen because the GRPO run's 1e-5 had moved the weights 14 times less than SFT.
 
-### What a second run should change
+### The second run
 
-1. Train the first tokens of the `done` line and mask only its data, so the teacher can say "not yet".
+Dec 9, from round 3 again, with two changes: only the data after `done OPERATION` is untrained, so the decision to finish stays in the loss, and the learning rate is a constant 2e-5. The teacher was still the live model. Each step held 16 episodes, to fit 8 steps into a 31-minute cutoff.
+
+| Step | KL per token | Solved of 16 | Steps per episode | Episodes ended within 2 steps |
+|---|---|---|---|---|
+| 1 | 0.23 | 2 | 16.6 | 0 |
+| 2 | 0.24 | 2 | 12.0 | 0 |
+| 3 | 0.31 | 9 | 9.1 | 2 |
+| 4 | 0.11 | 5 | 12.5 | 2 |
+| 5 | 0.06 | 6 | 10.4 | 2 |
+| 6 | 0.11 | 6 | 9.9 | 0 |
+| 7 | 0.17 | 2 | 13.2 | 0 |
+| 8 | 0.10 | 9 | 8.9 | 1 |
+
+- **No collapse in 8 steps:** episode length shows no trend, and episodes that end within two steps stay at 0 to 2 of 16.
+- **No gain shown either:** 41 of 128 episodes solved, 32%, on a different draw of 8 tasks each step. The first run solved 39% over its first three steps of 32 episodes. Neither figure separates from the other at these counts.
+- **Short of the first run's danger zone:** the learning rate summed over these 8 steps is 1.6e-4, about what the first run had applied by its step 5. Its episodes began to shrink at steps 6 and 7.
+- **Not evaluated:** the step-5 checkpoint is at `runs/qwen4-webarena-opd2-sft3/checkpoint-5` on the volume. A merge and three held-out passes cost about $8.
+
+### What a longer run should change
+
+1. Keep the second run's mask and learning rate, and run past step 10 with a held-out eval at the end.
 2. Score the teacher with the adapter switched off, so it stays the round-3 model that solved 150 of 166 with the hint.
-3. Lower the learning rate to 1e-5 or 2e-5.
-4. Consider keeping a small GRPO weight, so a failed episode is punished directly.
+3. Consider keeping a small GRPO weight, so a failed episode is punished directly.
 
 ## Engineering lessons
 
@@ -162,10 +181,11 @@ Three B200s cost about $22.50 an hour. All figures are estimates from run times.
 | Dec 8: distillation smoke run that hung | about $28 |
 | Dec 8: distillation smoke run that passed | about $7 |
 | Dec 8: 15 distillation steps and the site host | about $25 |
+| Dec 9: 8 distillation steps and the site host | about $12 |
 
 ## What is open
 
-- **The decision:** a corrected distillation run of about 15 steps with one held-out eval costs about $30, most of what is left. It is worth starting only if the dashboard shows at least $35, since a run without its eval says nothing.
+- **Distillation:** with more credits, evaluate the second run's step-5 checkpoint (about $8), or run it longer with an eval (about $30 for 15 full-size steps).
 - **Which model to submit:** SFT round 2, SFT round 3 and GRPO from round 3 are level. Only round 2 has a 2-bit build.
 - **The 2-bit eval on the Mac:** the held-out pass rate of the 2-bit build under Splash is unmeasured.
 - **Submission:** the manifest's result and fine-tune fields are unfilled. Nothing is published until the participant says so.

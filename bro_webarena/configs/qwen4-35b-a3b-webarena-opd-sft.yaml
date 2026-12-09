@@ -84,11 +84,11 @@ num_generations_eval: 1
 per_device_train_batch_size: 1  # one row per micro-batch: this family's SDPA attention refuses packed micro-batches
 per_device_eval_batch_size: 1
 eval_rollout_batch_size: 16
-gradient_accumulation_steps: 16  # dp 2 x 16 = 32 episodes per step: sixteen tasks, two rollouts each
-max_steps: 40
-learning_rate: 5.0e-05
-lr_scheduler_type: cosine
-warmup_steps: 3
+gradient_accumulation_steps: 8   # dp 2 x 8 = 16 episodes per step: eight tasks, two rollouts each
+max_steps: 10
+learning_rate: 2.0e-05      # at 5e-5 the first run's gradient norm tripled and its episodes shrank to one step
+lr_scheduler_type: constant
+warmup_steps: 0
 
 # --- Optimization ---
 moe_balancing: none          # a router bias update is never synced to the rollout server
@@ -97,8 +97,8 @@ gradient_checkpointing_kwargs:
 fp32_grad_reduce: true
 
 # --- Output ---
-output_dir: /mnt/halo/runs/qwen4-webarena-opd-sft3
-save_steps: 10
+output_dir: /mnt/halo/runs/qwen4-webarena-opd2-sft3
+save_steps: 5
 save_total_limit: 6
 
 # --- Eval: off in training. The held-out tasks are scored afterwards with bro_webarena/evaluate.py or drive.py. ---

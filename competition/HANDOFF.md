@@ -1,4 +1,4 @@
-# Handoff: state on Dec 8, 2026, 22:50 UTC
+# Handoff: state on Dec 9, 2026, 20:30 UTC
 
 Work moved from the Mac to a server on Dec 5 and resumed there. Everything on Modal is stopped, so nothing is billing. This file says what has been measured, what is still open, and how to start each piece.
 
@@ -106,7 +106,9 @@ What the design got wrong, not yet tested by a second run:
 - The teacher is the live model, so it moved with the student and nothing held either in place.
 - The learning rate was the SFT rounds' 5e-5, and the gradient norm tripled once it reached that.
 
-Before another run: train the first tokens of the `done` line and mask only its data, score the teacher with the adapter off so it stays the round-three model, and lower the learning rate. The first smoke run of this trainer hung for an hour on its first step, until the NCCL watchdog fired, because rows with no trained token skipped their gradient collectives on one rank; the weight-0 GRPO loss is the fix. Put a stall check on any wait for a run.
+A second run on Dec 9 trained the first tokens of the `done` line, masked only its data and used a constant 2e-5. It ran 8 steps of 16 episodes under a 31-minute cutoff (`~/bro-results/opd/guard2.sh`) without the collapse: 41 of 128 episodes solved, no trend in episode length. That is short of where the first run began to shrink, and nothing was evaluated; `LEARNINGS.md` has the table. Its step-5 checkpoint is at `runs/qwen4-webarena-opd2-sft3/checkpoint-5`.
+
+The advice written before that run: train the first tokens of the `done` line and mask only its data, score the teacher with the adapter off so it stays the round-three model, and lower the learning rate. The first smoke run of this trainer hung for an hour on its first step, until the NCCL watchdog fired, because rows with no trained token skipped their gradient collectives on one rank; the weight-0 GRPO loss is the fix. Put a stall check on any wait for a run.
 
 ### 4. Held-out eval of the 2-bit build (not started)
 
@@ -147,6 +149,7 @@ To set up another machine:
 
 ## Budget
 
+- **Modal, Dec 9:** the participant reported $13 left; the second distillation run used about $12 of it.
 - **Modal, Dec 8:** about $60 by estimate: about $28 on the smoke run that hung, about $7 on the one that passed, about $23 on the 15 steps and about $2 on the site host. With about $10 on Dec 7, that leaves about $40 of the participant's figure. Check the dashboard.
 - **Modal:** the Dec 6 session spent about $110 by estimate: about $20 on the round-three eval and three smoke attempts, about $85 on the 80-step GRPO run and about $5 on its merge and eval. The participant said about $200 of credits were left before the GRPO run, which would leave about $110. Check the dashboard for the real figure. Three B200s cost about $22.50 an hour, so GRPO costs about $1 a step, and a three-pass eval takes 20 to 37 minutes of one B200, $3 to $5.
 - **HuggingFace:** about $135 of $150 is spent.

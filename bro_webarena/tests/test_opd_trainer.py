@@ -1,8 +1,8 @@
-"""The done-line finder of on-policy distillation."""
+"""Where on-policy distillation stops training a done line."""
 
 import pytest
 
-from bro_webarena.opd_trainer import finish_line_start
+from bro_webarena.opd_trainer import finish_data_start
 
 pytestmark = pytest.mark.cpu
 
@@ -10,13 +10,13 @@ pytestmark = pytest.mark.cpu
 @pytest.mark.parametrize(
     ("pieces", "expected"),
     [
-        (["done", " retrieve", " [1]"], 0),
-        (["note", " x", "\n", "done", " navigate"], 3),
-        (["note x", "\ndone", " navigate"], 1),
-        (["note abandoned", "\n\n  ", "done ok"], 2),
+        (["done", " retrieve", " [", "1", "]"], 2),
+        (["done", " retrieve [", "1]"], 1),
+        (["note", " x", "\n", "done", " retrieve", " not", "_found"], 5),
+        (["note x", "\ndone", " navigate", " ok", "<|im_end|>"], 3),
+        (["done", " retrieve"], None),
         (["click", " [3]"], None),
-        (["note", " abandoned", " the search"], None),
     ],
 )
-def test_finish_line_start(pieces, expected):
-    assert finish_line_start(pieces) == expected
+def test_finish_data_start(pieces, expected):
+    assert finish_data_start(pieces) == expected

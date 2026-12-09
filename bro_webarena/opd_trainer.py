@@ -22,11 +22,12 @@ from halo.trainers.metrics.token_metrics import effective_loss_mask
 
 TEACHER_PROMPT_IDS_KEY = "teacher_prompt_ids"
 TEACHER_PROMPT_MASK_KEY = "teacher_prompt_mask"
-# [rows, completion] of 1 where the term may train a token: 0 on a final line whose content the hint gave away.
+# [rows, completion] of 1 where the term may train a token: 0 on the data of a done line the hint gave away.
 OPD_MASK_KEY = "opd_mask"
 # The hint's final line of a task that only asks for a page: it tells the teacher nothing the page does not show.
 _NAVIGATION_FINISH = "done navigate ok"
-_FINISH_LINE = re.compile(r"^\s*done\b", re.MULTILINE)
+# A done line up to its operation. What follows is the data or the outcome, which the hint states.
+_FINISH_HEAD = re.compile(r"^\s*done\b(?:[ \t]+\w+)?", re.MULTILINE)
 # Closes the user turn in the Qwen chat template: the hint goes in front of it, at the end of Bro's prompt.
 _TURN_END = "<|im_end|>"
 
@@ -36,16 +37,16 @@ def load_hints(path: Path) -> dict[int, str]:
     return {int(row["task_id"]): row["hint"] for row in map(json.loads, path.read_text().splitlines())}
 
 
-def finish_line_start(pieces: list[str]) -> int | None:
-    """Index of the first of `pieces`, a reply's tokens as text, that holds part of its done line; None without one."""
-    match = _FINISH_LINE.search("".join(pieces))
+def finish_data_start(pieces: list[str]) -> int | None:
+    """Index of the first of `pieces`, a reply's tokens as text, that reaches past `done OPERATION` on its done line;
+    None without a done line, or with nothing after its operation."""
+    match = _FINISH_HEAD.search("".join(pieces))
     if match is None:
         return None
-    start = match.end() - len("done")
     end = 0
     for index, piece in enumerate(pieces):
         end += len(piece)
-        if end > start:
+        if end > match.end():
             return index
     return None
 
@@ -131,13 +132,13 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         return ids, mask
 
     def _opd_mask(self, completion_ids, task_ids) -> torch.Tensor:
-        """0 from the done line on, in every reply of a task whose hint gives that line's content away: the teacher
-        would state it on a page that does not show it."""
+        """0 past `done OPERATION`, in every reply of a task whose hint gives the rest of that line away: the teacher
+        would state it on a page that does not show it. The decision to finish stays trained."""
         mask = torch.ones(completion_ids.shape, dtype=torch.float32, device=completion_ids.device)
         for index, task_id in enumerate(task_ids):
             if task_id is None or _NAVIGATION_FINISH in self.hints[task_id]:
                 continue
-            start = finish_line_start([self._tokenizer.decode([token]) for token in completion_ids[index].tolist()])
+            start = finish_data_start([self._tokenizer.decode([token]) for token in completion_ids[index].tolist()])
             if start is not None:
                 mask[index, start:] = 0
         return mask
