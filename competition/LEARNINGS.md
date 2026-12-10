@@ -211,17 +211,27 @@ Not checked by the agents: DUPO's exact mechanism, the learning rate and batch s
 
 ## Cost
 
-Three B200s cost about $22.50 an hour. All figures are estimates from run times.
+All of the work has cost about $430: about $290 to $300 on Modal and about $135 on HuggingFace. The SFT rounds, about $100 to $130 of it, raised the score from 22.8% to 36.3%, which is the whole gain so far. The other $300 or so went to GRPO, prompt rules and distillation, which added nothing measurable on the held-out tasks.
 
-| Work | Cost |
-|---|---|
-| GRPO from round 3, 80 steps, with the site host | about $85 |
-| A three-pass held-out eval on one B200 | $3 to $5 |
-| Dec 7: prompt rules and hinted teacher | about $10 |
-| Dec 8: distillation smoke run that hung | about $28 |
-| Dec 8: distillation smoke run that passed | about $7 |
-| Dec 8: 15 distillation steps and the site host | about $25 |
-| Dec 9: 8 distillation steps and the site host | about $12 |
+Every figure is an estimate from run times written into the handoff notes, not a bill. Three B200s cost about $22.50 an hour on Modal. The dashboards hold the real totals.
+
+| When | Work | Platform | Cost | What it gave |
+|---|---|---|---|---|
+| Before Dec 5 | SFT rounds 1 to 3, evals of the base model and rounds 1 and 2, harness setup | Modal | about $100 to $110 | 22.8% to 36.1%, the only score gain |
+| Before Dec 5 | GRPO from the base model, 60 steps, and other early work | HuggingFace | about $135 of $150 | 21.2%, no gain |
+| Dec 5 to 6 | Round 3 eval, three GRPO smoke attempts | Modal | about $20 | Round 3 at 36.3%, level with round 2; a working GRPO pipeline |
+| Dec 6 | GRPO from round 3, 80 steps, with the site host, merge and eval | Modal | about $90 | 36.8%, inside the noise; the reasons GRPO stalled |
+| Dec 7 | Prompt rules and hinted teacher | Modal | about $10 | Rules: no gain. Hint: 69 to 150 of 166 training tasks |
+| Dec 8 | Distillation smoke run that hung | Modal | about $28 | Nothing: an NCCL deadlock ran an hour |
+| Dec 8 | Distillation smoke run that passed, then 15 steps with the site host | Modal | about $32 | The first run, which collapsed |
+| Dec 9 | 8 distillation steps and the site host | Modal | about $12 | Stable, too short to show a gain, not evaluated |
+
+- **Unitemized:** the notes do not break down the work before Dec 5. That the HuggingFace spend went to the base-model GRPO run on HuggingFace Jobs is a guess from the handoff's mention of fixes that worked there.
+- **The Modal cap:** a note from before Dec 6 gives about $120 to $130 spent of a $200 cap, and the next one says about $200 remained before the GRPO run. The credits were probably topped up in between, but nothing records it.
+- **Pure waste:** about $28 to $35, mostly the smoke run that hung. Waits on a run now stop after 25 minutes with no step.
+- **Left on Dec 10:** about $1 on Modal and about $15 on HuggingFace. Brev's $100 is not available until next week.
+
+A three-pass held-out eval costs $3 to $5 on one B200, and GRPO about $1 a step on three.
 
 ## What is open
 
