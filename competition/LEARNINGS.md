@@ -1,6 +1,6 @@
 # What the Bro on WebArena work has shown
 
-State on Dec 9, 2026, 20:30 UTC. `HANDOFF.md` beside this file holds the launch commands and where every artifact lives. This file holds what each experiment showed.
+State on Dec 9, 2026, 20:30 UTC. `HANDOFF.md` beside this file holds the launch commands and where every artifact lives. This file holds what each experiment showed, and what published work says about it (Dec 10).
 
 ## Where we stand
 
@@ -156,6 +156,46 @@ Dec 9, from round 3 again, with two changes: only the data after `done OPERATION
 1. Keep the second run's mask and learning rate, and run past step 10 with a held-out eval at the end.
 2. Score the teacher with the adapter switched off, so it stays the round-3 model that solved 150 of 166 with the hint.
 3. Consider keeping a small GRPO weight, so a failed episode is punished directly.
+
+## What the literature says
+
+A review of published work on Dec 10, 2026, read against the runs above. Two research agents read the arXiv abstracts or pages and the lab blogs cited here. They did not open the full text of every paper, and none of the claims below was rerun by us. Where a line is our own reading and not a paper's, it says so.
+
+Each of the two methods was a reasonable choice. The way each was configured goes against what the papers report, and that accounts for both results.
+
+### Why GRPO did not move
+
+- **Task count:** every WebArena RL result we found that worked trained on at least 647 tasks, often with thousands of generated ones added. WebRL (Qi et al., arXiv 2411.02337) took Llama-3.1-8B from 20.6% after SFT to 42.4% on WebArena-Lite, adding 500 tasks per phase built from the policy's failures. WebAgent-R1 (Wei et al., arXiv 2505.16421) took the same model from 8.5% to 44.8%. None reports a real gain from RL on a fixed set near our 166.
+- **The SFT plateau is expected:** in WebRL's own comparison, SFT on filtered successes adds 2.4 points over plain SFT. Self-training sharpens a policy on tasks it already solves (AdaSTaR, arXiv 2505.16322), so rounds of it stall after one or two.
+- **Groups without signal:** the standard remedy is to keep tasks whose pass rate sits between about 0.05 and 0.8 (WebRL's band; RAGEN, arXiv 2504.20073), sample more rollouts for those, and fill the batch with groups that have mixed outcomes (DAPO's dynamic sampling, WebSailor's DUPO in arXiv 2507.02592). This matches the 75 mixed-outcome tasks a rerun would train on.
+- **The reward does not punish a guess:** a wrong `done` scores 0, the same as running out of steps, so stopping with a guess costs nothing against browsing on. That fits 1,499 of 1,594 failures ending in a wrong `done`. LENS (arXiv 2510.08696) and arXiv 2605.07689 argue for a nonzero reward on a wrong answer. The step penalty applies to solved episodes only, so it is not the cause. The link to our failure count is our own reading.
+- **The adapter skips the MLP and experts:** our LoRA covers the attention and linear-attention projections only. Thinking Machines' "LoRA Without Regret" (blog, 2025) found attention-only LoRA well below MLP LoRA, Qwen3-30B-A3B included, with more rank not closing the gap. That was measured on SFT, so it may cap our SFT rounds too. Adapting the experts would make the GGUF delta much larger.
+- **The learning rate is less clearly at fault:** 1e-5 with LoRA is about 10 times WebAgent-R1's full fine-tune rate of 1e-6, which is the multiplier Thinking Machines recommends for LoRA. They suggest about 15 times for runs under 100 steps, so 2e-5 to 3e-5 is defensible. Our reading is that the small weight change comes more from the 1.9 useful groups per step than from the rate.
+
+### Why on-policy self-distillation collapsed
+
+- **The hint holds the answer:** a teacher acting on information the student cannot observe teaches the student to guess. ADVISOR (Weihs et al., arXiv 2007.12173) named this the imitation gap. Two 2026 papers report our symptom on agents and reasoning:
+  - *Privileged Self-Practice* (Su et al., arXiv 2609.29051): with a live hinted teacher, a multi-turn agent declares the task done before doing it, and ends below the untrained model (AppWorld, Qwen3-8B: 12.3 base, 25.6 GRPO, 5.3 OPSD).
+  - RLSD (Yang et al., arXiv 2604.03128): answer leakage rises through training, and validation peaks between steps 10 and 20, then falls. Our first run collapsed at step 13.
+
+  Masking the answer's data, as the second run did, leaves the teacher's whole distribution leaning toward finishing at once. Our reading is that the second run would drift the same way over more steps.
+- **The teacher moved with the student:** two papers ablated this directly. SDFT (Shenfeld et al., arXiv 2601.19897) reports that a live teacher makes training diverge. SDPO (Hübotter et al., arXiv 2601.20802) reports 36.1 for a live teacher, 48.8 for a frozen one and 49.3 to 50.6 for an averaged or trust-region one. OPSD (Zhao et al., arXiv 2601.18734) and Thinking Machines' on-policy distillation both use a frozen teacher.
+- **No reward term:** the stable agent hybrids keep the outcome reward as the main signal. SDPO mixes its term with a GRPO advantage at weight 0.9; SDAR (arXiv 2605.15155) and RLSD let the outcome set the direction of each update. Reward-free self-distillation appears where nothing can score the output (SDFT's continual learning, context distillation), or where the student could derive what the teacher was told, as with a math reference solution. Our checker can score every episode, and the student cannot know a retrieval answer before it reaches the page.
+- **Less information can teach more:** abstract hints beat full reference solutions in arXiv 2609.25623. Guide (Nath et al., arXiv 2506.13923) forbids its hints from giving the answer, and uses them only on tasks where every rollout failed; guiding every task scored 40.97 against 51.03.
+
+### What the papers would have us run
+
+1. Keep the outcome reward as the main loss, with a wrong `done` scoring below a timeout.
+2. Train on tasks with mixed outcomes, with more rollouts each, and fill each batch with groups that vary.
+3. Hint only with the target page and route, never the answer.
+4. Use hinted rollouts only on tasks where every rollout failed, through GRPO with an importance correction as in Guide or PSP.
+5. Score any distillation term against a frozen teacher (the adapter switched off), at a small weight.
+6. Keep the learning rate constant at 1e-5 to 2e-5, and stop a run when first-page `done` lines or episode length jump.
+7. Grow the task set: variants of the training templates with new entities and values, checked by the same checker, as WebRL and AutoSurfer (arXiv 2604.27253) do. This helps only where the checker can score the variant.
+
+Step-level reward models (Web-Shepherd, arXiv 2505.15277; WebArbiter, arXiv 2601.21872) have shown gains only for search at test time on WebArena, not for RL training. GiGPO (arXiv 2505.10978) gets a per-step advantage from states that repeat across rollouts, without a judge, and is the better-supported step-level option.
+
+Not checked by the agents: DUPO's exact mechanism, the learning rate and batch size of WebRL, the group size of WebAgent-R1, and SDPO's recipe beyond its abstract and ablation table.
 
 ## Engineering lessons
 
