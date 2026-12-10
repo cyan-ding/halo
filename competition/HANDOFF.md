@@ -1,4 +1,4 @@
-# Handoff: state on Dec 9, 2026, 20:30 UTC
+# Handoff: state on Dec 10, 2026, 14:40 UTC
 
 Work moved from the Mac to a server on Dec 5 and resumed there. Everything on Modal is stopped, so nothing is billing. This file says what has been measured, what is still open, and how to start each piece.
 
@@ -110,9 +110,40 @@ A second run on Dec 9 trained the first tokens of the `done` line, masked only i
 
 The advice written before that run: train the first tokens of the `done` line and mask only its data, score the teacher with the adapter off so it stays the round-three model, and lower the learning rate. The first smoke run of this trainer hung for an hour on its first step, until the NCCL watchdog fired, because rows with no trained token skipped their gradient collectives on one rank; the weight-0 GRPO loss is the fix. Put a stall check on any wait for a run.
 
-### 4. Held-out eval of the 2-bit build (not started)
+### 4. Held-out eval of the 2-bit builds (builds ready, eval not started)
 
-This one needs the Mac, since it measures Splash under the 12 GB cap. The build is at `~/bro-models/qwen4-sft2-UD-Q2_K_XL/` on the Mac. Serve it with `splash serve --model local/qwen4-sft2 --model-dir ~/bro-models/qwen4-sft2-UD-Q2_K_XL --max-memory 12G --port 8011`, then run `drive.py` as above with `--base-url http://127.0.0.1:8011/v1 --model local/qwen4-sft2` and a low `--concurrency`. Run the same for Unsloth's base 2-bit build to get the comparison.
+Every trained model now has a 2-bit build: SFT rounds 1, 2 and 3 (`sft1`, `sft2`, `sft3`), GRPO from round 3 at step 80 (`grpo-sft3`) and the second distillation run at step 5 (`opd2-sft3`). Each is Unsloth's `UD-Q2_K_XL` with the 130 tensors training changed put back in at Q8_0 (attention and SSM projections) or Q5_K (`attn_qkv_gate`); all 130 sit in Unsloth's shard 1, so shard 2 is Unsloth's unchanged.
+
+The deltas, about 1.08 GB each, are in the private bucket at `gguf-deltas/<name>-delta.gguf`. The full spliced shard-1 files did not fit: the bucket refused them with "Private storage limit reached". Build each one on the Mac (the splice takes about 25 s):
+
+```bash
+pip install gguf
+hf download unsloth/Qwen4-35B-A3B-GGUF --include '*UD-Q2_K_XL*' --local-dir ~/bro-models/unsloth
+B=~/bro-models/unsloth/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL   # adjust if the download nests differently
+mkdir -p ~/bro-models/deltas
+for m in sft1 sft2 sft3 grpo-sft3 opd2-sft3; do
+  hf buckets cp hf://buckets/blueplus/bro-webarena-runs/gguf-deltas/$m-delta.gguf ~/bro-models/deltas/$m-delta.gguf
+  mkdir -p ~/bro-models/qwen4-$m-UD-Q2_K_XL
+  python bro_webarena/gguf_splice.py $B-00001-of-00002.gguf ~/bro-models/deltas/$m-delta.gguf \
+    ~/bro-models/qwen4-$m-UD-Q2_K_XL/qwen4-$m-UD-Q2_K_XL-00001-of-00002.gguf
+  ln -sf $B-00002-of-00002.gguf ~/bro-models/qwen4-$m-UD-Q2_K_XL/qwen4-$m-UD-Q2_K_XL-00002-of-00002.gguf
+done
+```
+
+llama.cpp finds shard 2 from shard 1's file name, so the two names must share their prefix. The older `sft2` build already on the Mac came from Modal's delta, which also carried four unused MTP tensors; the two agree to within one Q8_0 step.
+
+Serve one with `splash serve --model local/qwen4-sft3 --model-dir ~/bro-models/qwen4-sft3-UD-Q2_K_XL --max-memory 12G --port 8011`, then run `drive.py` as above with `--base-url http://127.0.0.1:8011/v1 --model local/qwen4-sft3` and a low `--concurrency`. Run the same for Unsloth's base 2-bit build to get the comparison.
+
+Before upload, every build passed a smoke check on the SLURM node's CPUs: llama.cpp b12977's `llama-server` replayed the first three planner turns of a solved round-three episode (task 4) at temperature 0. All five builds answered `click 8`, `click 3`, `click 58`, the recorded actions, as bare one-line replies. The base build picked the same targets but wrapped them in prose and a broken tool call. That shows the deltas load and change the model; it says nothing about the pass rate.
+
+To rebuild on another machine without the merged checkpoints, fold the adapters into the release and convert only what changed:
+
+```bash
+python bro_webarena/fold_adapters.py <release> <out>/grpo-sft3 <sft3 adapter> <grpo adapter>
+python bro_webarena/gguf_delta.py <out>/grpo-sft3 <release> grpo-sft3-delta.gguf --llama-cpp <llama.cpp checkout>
+```
+
+On the SLURM node this took about 5 s to fold and 16 minutes to convert and quantize on the CPU, in `/var/tmp/cyanding/bro` (the home directory writes at under 20 MB/s). The adapters used were checkpoints 128, 318 and 442 of the SFT rounds, 80 of GRPO and 5 of `opd2`.
 
 ## What GRPO from SFT has to work with
 
@@ -144,6 +175,7 @@ To set up another machine:
 |---|---|
 | Qwen4 release, SFT runs, merged checkpoints, GGUF deltas | Modal volume `bro-webarena-halo` (`models/`, `runs/`, `merged/sft1..3`, `gguf/`) |
 | SFT rows, rounds 1 to 3 | Modal volume `data/`, and the bucket |
+| 2-bit GGUF deltas of all five trained models | bucket `blueplus/bro-webarena-runs`, `gguf-deltas/`; built copies in `/var/tmp/cyanding/bro/` on the SLURM node |
 | GRPO run 1 checkpoints (from base) | bucket `blueplus/bro-webarena-runs`, `qwen4-webarena-run1/` |
 | Task split | private dataset `blueplus/bro-webarena-tasks`, and `bro_webarena/data/` |
 
@@ -157,7 +189,7 @@ To set up another machine:
 
 ## Still to do before submission
 
-- Decide which model to submit: SFT round 2, SFT round 3 and GRPO from round 3 score the same on the held-out tasks within the spread between passes. Only round 2 has a 2-bit build so far.
-- Measure the 2-bit build on the Mac (item 3).
+- Decide which model to submit: SFT round 2, SFT round 3 and GRPO from round 3 score the same on the held-out tasks within the spread between passes. Each of them has a 2-bit build now (item 4).
+- Measure the 2-bit builds on the Mac (item 4).
 - Fill the result fields and `finetune.*` in `competition/submission.yaml`.
 - Publishing waits for the participant's word: datasets and model on HuggingFace, the writeup, the public fork, the X post.
