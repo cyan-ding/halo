@@ -104,6 +104,8 @@ echo BOOTSTRAP_DONE
 
 # Runs on the pod in tmux: the tunnel to the worker, SGLang on the last GPU, a Ray head, then the trainer.
 RUN = """set -uo pipefail
+# An SSH session does not inherit the image's environment (Triton's CUDA paths, CUDA_HOME, NCCL); PID 1 holds it.
+while IFS= read -r -d '' pair; do export "$pair"; done < /proc/1/environ
 export PYTHONPATH={checkout} HF_HOME={data}/hf HF_DATASETS_CACHE={data}/hf/datasets TMPDIR={data}/tmp
 export HALO_DATA_ROOT={data} PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True DIST_NCCL_TIMEOUT_MINUTES=60
 export BRO_WEBARENA_WORKER_URL=http://127.0.0.1:{worker_port}
