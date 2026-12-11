@@ -1,10 +1,10 @@
 """Runs the three WebArena-Verified sites and the worker on a Lambda Cloud instance, reached over SSH.
 
-    python bro_webarena/lambda_host.py up              # launches the cheapest fitting instance, prints its address
-    python bro_webarena/lambda_host.py setup <host>    # sites, Chromium, Bro and the worker
-    python bro_webarena/lambda_host.py reset <host>    # re-creates the site containers from their images
-    python bro_webarena/lambda_host.py status <host>
-    python bro_webarena/lambda_host.py down [<instance id>]
+    python -m bro_webarena.lambda_host up              # launches the cheapest fitting instance, prints its address
+    python -m bro_webarena.lambda_host setup <host>    # sites, Chromium, Bro and the worker
+    python -m bro_webarena.lambda_host reset <host>    # re-creates the site containers from their images
+    python -m bro_webarena.lambda_host status <host>
+    python -m bro_webarena.lambda_host down [<instance id>]
 
 The worker listens on the instance's loopback only, beside the sites, which answer only on the addresses their
 images were built for. A trainer reaches it through an SSH tunnel with the key at `KEY_PATH`; `setup` prints the

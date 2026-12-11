@@ -76,9 +76,10 @@ if [ ! -x /opt/sglang/bin/python3 ]; then
   curl -sL https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz \\
     | tar -xz -C /usr/local/bin crane
   crane export --platform linux/amd64 {SGLANG_IMAGE} - | tar -x -C / opt/sglang opt/python sgl-workspace &
+  EXTRACT=$!
 fi
 hf download {RELEASE} --local-dir {SNAPSHOT} --max-workers 16 > {LOGS}/download.log 2>&1
-wait
+[ -z "${{EXTRACT:-}}" ] || wait $EXTRACT
 test -x /opt/sglang/bin/python3
 cd {CHECKOUT}
 export PYTHONPATH={CHECKOUT}
@@ -278,6 +279,8 @@ def command_run(args: argparse.Namespace) -> None:
     if args.max_steps:
         extra.append(f"--max_steps={args.max_steps}")
     if args.opd_hints:
+        if args.opd_beta is None:
+            raise SystemExit("--opd-hints needs --opd-beta: the distillation weight has no safe default")
         extra += [f"--opd_hints={args.opd_hints}", f"--opd_beta={args.opd_beta}"]
     extra += args.override
     script = RUN.format(
@@ -353,7 +356,7 @@ def main() -> None:
     run.add_argument("--chat-template", default=f"{SNAPSHOT}/tokenizer-compat/chat_template.jinja")
     run.add_argument("--max-steps", type=int, default=0)
     run.add_argument("--opd-hints", help="hints JSONL inside the checkout; turns on the distillation term")
-    run.add_argument("--opd-beta", type=float, default=1.0)
+    run.add_argument("--opd-beta", type=float, help="the distillation weight; required with --opd-hints")
     run.add_argument("override", nargs="*", help="extra --key=value overrides for the Halo script, after --")
     status = commands.add_parser("status", help="GPU memory, exit code and the end of the run log")
     status.add_argument("--lines", type=int, default=30)

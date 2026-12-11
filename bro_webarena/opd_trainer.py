@@ -167,8 +167,9 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         unwrapped = self.accelerator.unwrap_model(model)
         # Resolved before the teacher pass switches the model to eval, as the policy's own scorer resolves it.
         dense = rows_forward_densely(unwrapped, self._scoring_batch_size())
-        # The teacher is the starting model: the adapters, expert ones included, are off for its pass.
-        with privileged_teacher_pass(model), unwrapped.disable_adapter():
+        # The teacher is the starting model: the adapters, expert ones included, are off for its pass. It routes its
+        # own tokens, so the replay the loss forward has armed stays paused for it.
+        with privileged_teacher_pass(model), unwrapped.disable_adapter(), self._routing_replay_paused():
             teacher_hidden = self._chunked_forward_redirection(
                 model,
                 unwrapped,

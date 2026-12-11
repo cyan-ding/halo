@@ -42,6 +42,22 @@ The server has room for far more than 32 conversations, so the GPUs do not limit
 
 Each step trains 8 tasks with 8 rollouts each, 64 episodes, twice the earlier runs' 32. The published runs train 16 tasks a step; AsyncWebRL (arXiv 2606.05597) found a batch of 32 trajectories ended level with 128, so 64 is within the range that works.
 
+## RunPod instead of Lambda
+
+On Dec 11 RunPod's API priced the layouts below, on its community cloud (third-party data centres; its own secure cloud costs 35% to 65% more). Lambda had no H100, H200 or B200 machine with more than one GPU free that day.
+
+| Layout | Price an hour | Stock | Fit |
+|---|---|---|---|
+| 3× B200: 2 train, 1 serves | $17.94 | low | The Modal run's exact layout, image and measured pace of 2.7 minutes for 32 episodes |
+| 3× B300 | $20.82 | medium | Same Blackwell image, more memory |
+| 3× H200 | $10.77 | high | 141 GB a GPU keeps Modal's layout; Hopper image untested on this model, about twice as slow by our estimate |
+| 4× H100 | $10.76 | high | Needs the full sharding and 2-GPU server above; no cheaper than 3× H200 |
+| 2× B300: 1 trains, 1 serves | $13.88 | medium | Half the training GPUs |
+
+3× B200 costs about the same in total as 3× H200, about $145 to $215 with the 25% margin, and finishes in about half the time on the stack that already ran. The run uses it, falling back to B300 and then H200 (`bro_webarena/runpod_grpo.py`). On B200 the trainer keeps the existing config's full copy per GPU and the server one GPU, so the H100 changes in the machine section above do not apply.
+
+A pod runs no Docker. The sites and Bro's worker run on a Lambda instance (`bro_webarena/lambda_host.py`, the cheapest type with 16 vCPUs and 64 GiB, $1.29 an hour on Dec 11), and the pod reaches the worker through an SSH tunnel. The pod starts from Halo's Blackwell image and takes SGLang's directories from its public image with `crane`, since nothing can build an image without Docker.
+
 ## The adapter
 
 - **Targets:** `q_proj`, `k_proj`, `v_proj`, `o_proj`, the GatedDeltaNet projections (`in_proj_qkv`, `in_proj_z`, `in_proj_a`, `in_proj_b`, `out_proj`) and `experts`. Halo puts the expert entries on its native grouped LoRA inside the MoE layers, one adapter on each layer's fused `gate_up_proj` and one on its `down_proj`. The shared expert has no supported LoRA route under Halo's MoE layers and stays frozen.
