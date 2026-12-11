@@ -1,6 +1,6 @@
-"""On-policy self-distillation on the `bro_webarena` environment: the loss is the divergence of the policy from itself
-given a per-task hint, on the tokens of its own fresh rollouts, and nothing else. The GRPO loss forward still runs,
-since the term reads the policy's rows off it, and its loss enters the sum at weight 0.
+"""GRPO on the `bro_webarena` environment with an on-policy self-distillation term on its failed rollouts: the
+divergence of the policy from the frozen starting model (adapters off) given a per-task hint, on the tokens of the
+policy's own failed episodes, added at `opd_beta` to the GRPO loss.
 """
 
 import functools
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import torch
 
-from bro_webarena.environment import TASK_ID_KEY
+from bro_webarena.environment import OUTCOME_KEY, TASK_ID_KEY
 from halo.configs.distillation import SDPGArguments
 from halo.environments.episodes.episode_keys import CONTEXT_KEY
 from halo.trainers.distillation.divergences import pooled_token_mean, require_divergence
@@ -26,6 +26,8 @@ TEACHER_PROMPT_MASK_KEY = "teacher_prompt_mask"
 OPD_MASK_KEY = "opd_mask"
 # The hint's final line of a task that only asks for a page: it tells the teacher nothing the page does not show.
 _NAVIGATION_FINISH = "done navigate ok"
+# A hint that states the final line gives its data away; a route hint states none.
+_FINISH_IN_HINT = re.compile(r"\bdone (?:retrieve|mutate|navigate)\b")
 # A done line up to its operation. What follows is the data or the outcome, which the hint states.
 _FINISH_HEAD = re.compile(r"^\s*done\b(?:[ \t]+\w+)?", re.MULTILINE)
 # Closes the user turn in the Qwen chat template: the hint goes in front of it, at the end of Bro's prompt.
@@ -53,7 +55,7 @@ def finish_data_start(pieces: list[str]) -> int | None:
 
 class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
     """`hints` and `opd_beta` are set on a subclass by `build_trainer_class`, since Halo's script constructs the
-    trainer."""
+    trainer. A task with no hint, and every solved or unjudged episode, takes no distillation term."""
 
     hints: dict[int, str]
     opd_beta: float
@@ -76,9 +78,9 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
                 "drop_degenerate_groups takes a task every rollout failed out of the loss forward, and those are the "
                 "rows the hinted teacher has most to say about: set it to false."
             )
-        missing = sorted(set(map(int, self.train_dataset[TASK_ID_KEY])) - set(self.hints))
-        if missing:
-            raise ValueError(f"the hints file has no hint for {len(missing)} training tasks, the first {missing[:5]}")
+        tasks = set(map(int, self.train_dataset[TASK_ID_KEY]))
+        if not tasks & set(self.hints):
+            raise ValueError("the hints file holds a hint for none of the training tasks")
         self._turn_end_id = self._tokenizer.convert_tokens_to_ids(_TURN_END)
 
     def _rows_for_step(self, rollout_results, num_padding, device):
@@ -91,8 +93,9 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         if mode != "train":
             return result
         # Rows run trajectory by trajectory; the ones past the rollouts pad the round and belong to no task.
+        # Only a failed episode's rows are distilled: the task's hint names the route, the teacher scores the turns.
         task_ids = [
-            self._task_id(rollout)
+            self._task_id(rollout) if self._failed(rollout) else None
             for rollout, turns in zip(rollout_results, self._turns_per_trajectory, strict=False)
             for _ in range(turns)
         ]
@@ -105,12 +108,20 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         result[OPD_MASK_KEY] = self._opd_mask(result["completion_ids"], task_ids)
         return result
 
-    @staticmethod
-    def _task_id(rollout) -> int | None:
+    def _task_id(self, rollout) -> int | None:
+        """The rollout's task when it has a hint, else None."""
         if rollout.trajectory is None:
             return None
         task_id = (rollout.trajectory.info.get(CONTEXT_KEY) or {}).get(TASK_ID_KEY)
-        return None if task_id is None else int(task_id)
+        return int(task_id) if task_id is not None and int(task_id) in self.hints else None
+
+    @staticmethod
+    def _failed(rollout) -> bool:
+        """A judged episode the checker did not pass; an errored or unjudged one is neither failed nor solved."""
+        if rollout.error or rollout.trajectory is None or rollout.trajectory.episode_invalid:
+            return False
+        outcome = rollout.trajectory.info.get(OUTCOME_KEY)
+        return outcome is not None and not outcome["success"]
 
     def _teacher_prompts(self, prompt_ids, prompt_mask, task_ids):
         """Left-padded prompt rows with the task's hint in front of the token that closes the user turn. A row of no
@@ -132,11 +143,16 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         return ids, mask
 
     def _opd_mask(self, completion_ids, task_ids) -> torch.Tensor:
-        """0 past `done OPERATION`, in every reply of a task whose hint gives the rest of that line away: the teacher
-        would state it on a page that does not show it. The decision to finish stays trained."""
+        """0 on every row of no task. 0 past `done OPERATION`, in every reply of a task whose hint gives the rest of
+        that line away: the teacher would state it on a page that does not show it. The decision to finish stays
+        trained."""
         mask = torch.ones(completion_ids.shape, dtype=torch.float32, device=completion_ids.device)
         for index, task_id in enumerate(task_ids):
-            if task_id is None or _NAVIGATION_FINISH in self.hints[task_id]:
+            if task_id is None:
+                mask[index] = 0
+                continue
+            hint = self.hints[task_id]
+            if _NAVIGATION_FINISH in hint or not _FINISH_IN_HINT.search(hint):
                 continue
             start = finish_data_start([self._tokenizer.decode([token]) for token in completion_ids[index].tolist()])
             if start is not None:
@@ -151,7 +167,8 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         unwrapped = self.accelerator.unwrap_model(model)
         # Resolved before the teacher pass switches the model to eval, as the policy's own scorer resolves it.
         dense = rows_forward_densely(unwrapped, self._scoring_batch_size())
-        with privileged_teacher_pass(model):
+        # The teacher is the starting model: the adapters, expert ones included, are off for its pass.
+        with privileged_teacher_pass(model), unwrapped.disable_adapter():
             teacher_hidden = self._chunked_forward_redirection(
                 model,
                 unwrapped,
@@ -176,10 +193,9 @@ class OnPolicyDistillationTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         self._metrics["train"]["opd/finish_masked_tokens"].append(
             (effective_loss_mask(inputs).float() * (1 - inputs[OPD_MASK_KEY])).sum().item()
         )
-        # One optimizer step sums its micro-batches' gradients. The GRPO loss enters at weight 0: it reaches every
-        # row, and a row the backward does not reach (a padding row, a reply that is all done line) would skip its
-        # gradient collectives while the other rank's row runs them.
-        return self.opd_beta * opd / self.current_gradient_accumulation_steps + 0.0 * grpo_loss
+        # One optimizer step sums its micro-batches' gradients; the GRPO loss reaches every row, so every rank's
+        # backward runs the same collectives whatever the gate keeps.
+        return grpo_loss + self.opd_beta * opd / self.current_gradient_accumulation_steps
 
 
 def build_trainer_class(hints_path: Path, opd_beta: float) -> type[OnPolicyDistillationTrainer]:

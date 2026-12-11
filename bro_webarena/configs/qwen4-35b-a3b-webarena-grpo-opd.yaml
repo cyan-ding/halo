@@ -1,0 +1,121 @@
+# GRPO from the round-3 SFT model with a self-distillation term on failed rollouts (bro_webarena/opd_trainer.py):
+# LoRA on attention, the GatedDeltaNet projections and every routed expert, Muon, a reward that charges a wrong
+# answer and looping, and the task pool of tasks whose outcome still varies. competition/LAMBDA_PLAN.md has the why.
+# Launch on RunPod, trainer and server on one 3-GPU pod: bro_webarena/runpod_grpo.py run --config <this config>
+#   --opd-hints /checkout/bro_webarena/data/read_only/route_hints.jsonl --opd-beta 0.1
+
+# --- Model (the merged SFT checkpoint, in the qwen4_exp names the server serves) ---
+model_name_or_path: /data/merged/sft3
+# The merged checkpoint carries the SFT run's template, which closes the reasoning block whatever enable_thinking
+# says, and rollout_thinking: false refuses a template that ignores the switch. The release's own template reads it
+# and renders the same prompt at enable_thinking: false; modal_grpo.py serves this file too.
+chat_template: /data/models/Qwen4-35B-A3B/tokenizer-compat/chat_template.jinja
+force_chat_template: true
+attn_implementation: sdpa
+
+# --- Parallelism (2 train GPUs: pure data-parallel, ZeRO-2; each GPU holds the 71 GB model) ---
+# At expert_parallel_size 2 the first weight push did not get past the first layer's expert gather in four minutes.
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+# --- LoRA (attention, GatedDeltaNet projections, and every routed expert through Halo's native grouped adapters) ---
+use_peft: true
+lora_r: 16                   # a multiple of 8 for the expert adapters; RL carries far fewer bits than rank 16 holds
+lora_alpha: 32
+lora_target_modules:
+- experts
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- in_proj_qkv
+- in_proj_z
+- in_proj_a
+- in_proj_b
+- out_proj
+
+# --- Environment ---
+environment_type: bro_webarena
+max_turns: 25                # Bro's step budget: one planner call per step
+environment_kwargs:
+  step_penalty: 0.01         # a solved episode scores 1 - 0.01 x steps
+  wrong_answer_penalty: 0.1  # a rejected done line scores below running out of steps (0)
+  repeat_penalty: 0.02       # each repeat of an action past its third, up to max_repeat_cost
+  max_repeat_cost: 0.2
+
+# --- Dataset: built on the pod by runpod_grpo.py bootstrap. train is the pool (read_only/train_pool.jsonl): the 75
+# training tasks the 80-step GRPO run had mixed outcomes on and the 50 it always failed that have a route hint. test is
+# the read-only held-out tasks (read_only/test.jsonl), so the in-run eval changes no site the rollouts share. ---
+dataset:
+- /data/tasks
+context_fields:
+- task_id
+
+# --- Ray workers ---
+rollout_actor_budget: 48
+max_concurrent_rollouts: 24  # the two Magento sites and the browsers bound this, not the server
+
+# --- Rollout server (SGLang) ---
+rollout_backend: sglang
+rollout_server_url: "http://127.0.0.1:30000"
+rollout_connection_timeout: 180.0
+request_timeout: 120.0       # one planner call: a 2k-token prompt and at most 400 sampled tokens
+max_retries: 1
+episode_timeout: 1500        # 25 steps of browser work; stays below the NCCL watchdog
+
+# --- Rollout generation ---
+rollout_thinking: false      # Bro samples its planner with the reasoning block closed
+rollout_temperature: 1.0     # on-policy and unfiltered: score centering reads the plain sampler's distribution
+rollout_top_p: 1.0
+rollout_max_tokens: 400      # Bro's own cap on a reply of up to three action lines
+enable_prefetch: true
+
+# --- GRPO objective: KL-free, score centering against the sampler-trainer mismatch ---
+num_generations: 8
+use_chunked_grpo_logprobs: true  # required at a 248k vocabulary, and for score centering
+loss_type: dr_grpo            # a constant normalizer: a long failed episode is not charged less per token
+beta: 0.0
+num_iterations: 1
+routing_replay: recompute    # the update replays the no-grad pass's expert choice
+isr_opsm_delta: 0.5          # mask a stale failed trajectory past 0.5 nats of mean log-ratio
+epsilon: 0.2
+score_centering_top_k: 16    # raise until score_centering/sampler_head_mass_mean is near 1
+balance_token_mass: false    # refused beside score centering
+scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: false  # an all-failed group carries the distillation term; the penalties vary its rewards
+top_entropy_quantile: 1.0
+mask_truncated_completions: false  # running out of steps is a real failure
+num_generations_eval: 1
+
+# --- Training ---
+per_device_train_batch_size: 1  # one row per micro-batch: this family's SDPA attention refuses packed micro-batches
+per_device_eval_batch_size: 1
+eval_rollout_batch_size: 24  # rows per rank per eval round: 75 tasks over 2 ranks in two rounds
+dataloader_drop_last: false
+gradient_accumulation_steps: 32  # dp 2 x 32 = 64 episodes per step: eight tasks, eight rollouts each
+max_steps: 50
+learning_rate: 1.0e-05
+lr_scheduler_type: constant
+warmup_steps: 0
+
+# --- Optimization ---
+optim: muon                  # Newton-Schulz on the adapter matrices, bf16 AdamW on the rest
+moe_balancing: none          # a router bias update is never synced to the rollout server
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: /data/runs/qwen4-webarena-grpo-opd-sft3
+save_steps: 5
+save_total_limit: 10
+
+# --- Eval: one pass over the read-only held-out tasks every 10 steps, on the live policy ---
+eval_strategy: steps
+eval_steps: 10
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none

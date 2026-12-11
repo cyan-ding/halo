@@ -137,6 +137,28 @@ def test_an_unsolved_episode_scores_zero_at_any_length(worker, steps_taken):
 
 
 @pytest.mark.cpu
+def test_a_wrong_answer_costs_the_penalty_and_running_out_of_steps_does_not(worker):
+    env = _env(worker, wrong_answer_penalty=0.1)
+    worker.script["outcome"] = UNSOLVED
+    _, steps = _play(env, ["done navigate ok"])
+    assert steps[-1].trajectory.total_reward == pytest.approx(-0.1)
+    worker.script["outcome"] = UNANSWERED
+    worker.script["requests"].clear()
+    _, steps = _play(env, ["click 1"])
+    assert steps[-1].trajectory.total_reward == 0.0
+
+
+@pytest.mark.cpu
+def test_repeats_past_the_free_ones_cost_up_to_the_cap(worker):
+    worker.script["outcome"] = UNANSWERED
+    worker.script["prompts_before_outcome"] = 5
+    env = _env(worker, repeat_penalty=0.02, max_repeat_cost=0.03)
+    _, steps = _play(env, ["click 3"] * 6)
+    # Six identical replies are three past the three free ones: 0.06, capped at 0.03.
+    assert steps[-1].trajectory.total_reward == pytest.approx(-0.03)
+
+
+@pytest.mark.cpu
 def test_running_out_of_steps_is_a_truncated_episode(worker):
     worker.script["outcome"] = UNANSWERED
     _, steps = _play(_env(worker), ["scroll down"])

@@ -1,0 +1,375 @@
+"""Runs environmental GRPO on a RunPod pod: the trainer on two GPUs and its SGLang rollout server on the third.
+
+    python bro_webarena/runpod_grpo.py up                      # create the pod, wait for SSH
+    python bro_webarena/runpod_grpo.py bootstrap --worker-key ~/.ssh/bro_site
+    python bro_webarena/runpod_grpo.py run --config bro_webarena/configs/<config>.yaml --worker-ssh ubuntu@<site host>
+    python bro_webarena/runpod_grpo.py watch --fetch-to ~/bro-results/runpod   # stall guard: fetch, then terminate
+    python bro_webarena/runpod_grpo.py status | fetch --to <dir> | down
+
+A pod runs no Docker, so the WebArena sites and Bro's worker live on a separate host; the pod reaches the worker
+through an SSH tunnel to that host's 127.0.0.1:8010. The pod starts from Halo's training image, and the SGLang
+image's self-contained directories are copied in from the registry, as bro_webarena/modal_grpo.py's image does.
+The pod's id and SSH address are kept in POD_STATE. `RUNPOD_API_KEY` is read from the environment or the
+checkout's `.env`.
+"""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+REPOSITORY = Path(__file__).resolve().parent.parent
+API_URL = "https://api.runpod.io/graphql"
+POD_STATE = Path.home() / ".bro_runpod_pod.json"
+SSH_KEY = Path.home() / ".ssh" / "bro_runpod"
+CHECKOUT = "/checkout"
+DATA_ROOT = "/data"
+RELEASE = "Qwen/Qwen4-35B-A3B"
+SNAPSHOT = f"{DATA_ROOT}/models/Qwen4-35B-A3B"
+PREPARED = f"{DATA_ROOT}/models/qwen4-35b-a3b-exp"
+ADAPTER = f"{DATA_ROOT}/adapters/sft3"
+MERGED = f"{DATA_ROOT}/merged/sft3"
+LOGS = f"{DATA_ROOT}/logs"
+# The run's dataset: the training pool as `train` and the read-only held-out tasks as `test`, saved for Halo's loader.
+TASKS = f"{DATA_ROOT}/tasks"
+TRAIN_ROWS = "bro_webarena/data/read_only/train_pool.jsonl"
+TEST_ROWS = "bro_webarena/data/read_only/test.jsonl"
+WORKER_KEY = "/root/.ssh/worker_key"
+SERVER_PORT = 30000
+WORKER_PORT = 8010
+TRAIN_GPUS = 2
+SGLANG_IMAGE = "public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0"
+# Tried in order; each with the Halo image its architecture needs. Three GPUs: two train, one serves.
+GPU_CHOICES = (
+    ("NVIDIA B200", "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"),
+    ("NVIDIA B300 SXM6 AC", "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"),
+    ("NVIDIA H200", "public.ecr.aws/whitecircle/halo:hopper-1.3.0"),
+)
+# The Halo image has no SSH server: the pod installs one, authorizes PUBLIC_KEY and idles.
+POD_START = (
+    "bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server rsync tmux "
+    '&& mkdir -p /root/.ssh /run/sshd && echo "$PUBLIC_KEY" >> /root/.ssh/authorized_keys '
+    "&& chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys && /usr/sbin/sshd && sleep infinity'"
+)
+SSH_OPTIONS = ("-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR")
+
+DEPLOY = """mutation Deploy($input: PodFindAndDeployOnDemandInput) {
+  podFindAndDeployOnDemand(input: $input) { id costPerHr machine { gpuDisplayName } }
+}"""
+POD = """query Pod($input: PodFilter) {
+  pod(input: $input) { id desiredStatus runtime { ports { ip isIpPublic privatePort publicPort } } }
+}"""
+TERMINATE = "mutation Terminate($input: PodTerminateInput!) { podTerminate(input: $input) }"
+BALANCE = "{ myself { clientBalance currentSpendPerHr } }"
+
+# Runs on the pod at bootstrap: SGLang from its image without Docker, the release, and the merged round-3 model.
+BOOTSTRAP = f"""set -euo pipefail
+mkdir -p {DATA_ROOT}/tmp {LOGS} {DATA_ROOT}/hf {DATA_ROOT}/runs
+export HF_HOME={DATA_ROOT}/hf HF_XET_HIGH_PERFORMANCE=1 TMPDIR={DATA_ROOT}/tmp
+if [ ! -x /opt/sglang/bin/python3 ]; then
+  curl -sL https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Linux_x86_64.tar.gz \\
+    | tar -xz -C /usr/local/bin crane
+  crane export --platform linux/amd64 {SGLANG_IMAGE} - | tar -x -C / opt/sglang opt/python sgl-workspace &
+fi
+hf download {RELEASE} --local-dir {SNAPSHOT} --max-workers 16 > {LOGS}/download.log 2>&1
+wait
+test -x /opt/sglang/bin/python3
+cd {CHECKOUT}
+export PYTHONPATH={CHECKOUT}
+python -c "from datasets import load_dataset; load_dataset('json', data_files={{'train': '{CHECKOUT}/{TRAIN_ROWS}', \\
+  'test': '{CHECKOUT}/{TEST_ROWS}'}}).save_to_disk('{TASKS}')"
+[ -d {PREPARED} ] || python bro_webarena/qwen4_checkpoint.py {SNAPSHOT} {PREPARED}
+if [ ! -f {MERGED}/model-folded.safetensors ]; then
+  python bro_webarena/fold_adapters.py {SNAPSHOT} {MERGED} {ADAPTER}
+  # The tokenizer and processor files the prepared directory carries in place of the release's remote code.
+  for path in {PREPARED}/*; do
+    name=$(basename "$path")
+    case "$name" in *.safetensors|model.safetensors.index.json|config.json) ;; *) [ -e {MERGED}/"$name" ] || cp -L "$path" {MERGED}/"$name" ;; esac
+  done
+fi
+echo BOOTSTRAP_DONE
+"""
+
+# Runs on the pod in tmux: the tunnel to the worker, SGLang on the last GPU, a Ray head, then the trainer.
+RUN = """set -uo pipefail
+export PYTHONPATH={checkout} HF_HOME={data}/hf HF_DATASETS_CACHE={data}/hf/datasets TMPDIR={data}/tmp
+export HALO_DATA_ROOT={data} PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True DIST_NCCL_TIMEOUT_MINUTES=60
+export BRO_WEBARENA_WORKER_URL=http://127.0.0.1:{worker_port}
+rm -f {logs}/exit_code
+(while true; do
+   ssh -N -i {worker_key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \\
+     -o ExitOnForwardFailure=yes -L {worker_port}:127.0.0.1:{worker_port} {worker_ssh}
+   sleep 5
+ done) > {logs}/tunnel.log 2>&1 &
+until curl -sf $BRO_WEBARENA_WORKER_URL/health > /dev/null; do sleep 5; done
+echo "worker reachable"
+(cd /sgl-workspace/sglang && env -i HOME=/root VIRTUAL_ENV=/opt/sglang NCCL_CUMEM_ENABLE=1 HF_HOME={data}/hf \\
+   PATH=/opt/sglang/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
+   LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64 CUDA_VISIBLE_DEVICES={server_gpu} \\
+   /opt/sglang/bin/python3 -m sglang.launch_server --model-path {model} --chat-template {template} \\
+   --served-model-name planner --host 127.0.0.1 --port {port} --tp-size 1 --mem-fraction-static 0.85 \\
+   --moe-runner-backend triton) > {logs}/sglang.log 2>&1 &
+SERVER=$!
+until curl -sf http://127.0.0.1:{port}/health > /dev/null; do
+  kill -0 $SERVER 2>/dev/null || {{ echo "SGLang exited before it was healthy"; echo 1 > {logs}/exit_code; exit 1; }}
+  sleep 5
+done
+echo "server healthy"
+ray stop --force > /dev/null 2>&1
+ray start --head --disable-usage-stats --include-dashboard=false --temp-dir=/tmp/ray
+cd {checkout}
+CUDA_VISIBLE_DEVICES={train_gpus} RAY_ADDRESS=auto torchrun --nproc_per_node={nproc} bro_webarena/train.py {config} \\
+  --rollout_server_url=http://127.0.0.1:{port} {extra}
+STATUS=$?
+echo $STATUS > {logs}/exit_code
+kill $SERVER
+exit $STATUS
+"""
+
+
+def read_api_key() -> str:
+    """`RUNPOD_API_KEY` from the environment, else from the checkout's `.env`; raises when neither has it."""
+    if os.environ.get("RUNPOD_API_KEY"):
+        return os.environ["RUNPOD_API_KEY"]
+    env_file = REPOSITORY / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "RUNPOD_API_KEY":
+                return value.strip().strip("'\"")
+    raise SystemExit("RUNPOD_API_KEY is not set: export it or add it to the checkout's .env")
+
+
+def graphql(query: str, variables: dict | None = None) -> dict:
+    """The `data` of a RunPod GraphQL call; raises with the API's messages on an error."""
+    response = httpx.post(
+        API_URL, params={"api_key": read_api_key()}, json={"query": query, "variables": variables or {}}, timeout=60
+    )
+    body = response.json()
+    if body.get("errors"):
+        raise RuntimeError("; ".join(error["message"] for error in body["errors"]))
+    response.raise_for_status()
+    return body["data"]
+
+
+def ensure_ssh_key() -> str:
+    if not SSH_KEY.exists():
+        subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", str(SSH_KEY)], check=True)
+    return SSH_KEY.with_suffix(".pub").read_text().strip()
+
+
+def load_state() -> dict:
+    if not POD_STATE.exists():
+        raise SystemExit(f"no pod recorded in {POD_STATE}: run `up` first")
+    return json.loads(POD_STATE.read_text())
+
+
+def ssh_command(state: dict) -> list[str]:
+    return ["ssh", "-i", str(SSH_KEY), "-p", str(state["port"]), *SSH_OPTIONS, f"root@{state['host']}"]
+
+
+def on_pod(state: dict, script: str, *, check: bool = True, capture: bool = False) -> str:
+    """Run `script` under bash on the pod; return its output when `capture`."""
+    result = subprocess.run(
+        [*ssh_command(state), "bash -s"], input=script, text=True, check=check, capture_output=capture
+    )
+    return result.stdout if capture else ""
+
+
+def rsync(state: dict, *paths: str) -> None:
+    transport = " ".join(["ssh", "-i", str(SSH_KEY), "-p", str(state["port"]), *SSH_OPTIONS])
+    subprocess.run(["rsync", "-az", "--info=progress2", "-e", transport, *paths], check=True)
+
+
+def balance() -> str:
+    me = graphql(BALANCE)["myself"]
+    return f"balance ${me['clientBalance']:.2f}, spending ${me['currentSpendPerHr']:.2f}/h"
+
+
+def deploy(name: str, disk_gb: int) -> dict:
+    """Deploy the first GPU choice with capacity; raises when none has any."""
+    public_key = ensure_ssh_key()
+    failures = []
+    for gpu, image in GPU_CHOICES:
+        pod_input = {
+            "cloudType": "ALL",
+            "gpuTypeId": gpu,
+            "gpuCount": TRAIN_GPUS + 1,
+            "name": name,
+            "imageName": image,
+            "containerDiskInGb": disk_gb,
+            "volumeInGb": 0,
+            "minVcpuCount": 32,
+            "minMemoryInGb": 300,
+            "ports": "22/tcp",
+            "supportPublicIp": True,
+            "dockerArgs": POD_START,
+            "env": [{"key": "PUBLIC_KEY", "value": public_key}],
+        }
+        try:
+            pod = graphql(DEPLOY, {"input": pod_input})["podFindAndDeployOnDemand"]
+        except RuntimeError as error:
+            failures.append(f"{gpu}: {error}")
+            continue
+        if pod:
+            return {"id": pod["id"], "gpu": gpu, "image": image, "cost_per_hour": pod["costPerHr"]}
+        failures.append(f"{gpu}: no pod returned")
+    raise SystemExit("no GPU choice had capacity:\n" + "\n".join(failures))
+
+
+def wait_for_ssh(pod_id: str, timeout: float = 1800) -> tuple[str, int]:
+    """The public address of the pod's port 22 once an SSH login there succeeds; raises after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pod = graphql(POD, {"input": {"podId": pod_id}})["pod"]
+        ports = ((pod or {}).get("runtime") or {}).get("ports") or []
+        address = next((p for p in ports if p["privatePort"] == 22 and p["isIpPublic"]), None)
+        if address is not None:
+            probe = {"host": address["ip"], "port": address["publicPort"]}
+            login = subprocess.run(
+                [*ssh_command(probe), "-o", "ConnectTimeout=10", "true"], capture_output=True, check=False
+            )
+            if login.returncode == 0:
+                return address["ip"], address["publicPort"]
+        time.sleep(15)
+    raise SystemExit(
+        f"pod {pod_id} had no SSH login after {timeout / 60:.0f} minutes; it is still billing: run `down`"
+    )
+
+
+def command_up(args: argparse.Namespace) -> None:
+    if POD_STATE.exists():
+        raise SystemExit(f"{POD_STATE} already records a pod: run `down` first, or remove it if that pod is gone")
+    sys.stdout.write(balance() + "\n")
+    state = deploy(args.name, args.disk_gb)
+    POD_STATE.write_text(json.dumps(state, indent=2))
+    sys.stdout.write(f"pod {state['id']}: 3x {state['gpu']} at ${state['cost_per_hour']}/h; waiting for SSH\n")
+    state["host"], state["port"] = wait_for_ssh(state["id"])
+    POD_STATE.write_text(json.dumps(state, indent=2))
+    sys.stdout.write(shlex.join(ssh_command(state)) + "\n")
+
+
+def command_bootstrap(args: argparse.Namespace) -> None:
+    state = load_state()
+    on_pod(state, f"mkdir -p {CHECKOUT} {ADAPTER} /root/.ssh")
+    rsync(
+        state, "--exclude=.git", "--exclude=.env*", "--exclude=__pycache__", "--exclude=checkpoints",
+        f"{REPOSITORY}/", f"root@{state['host']}:{CHECKOUT}/",
+    )  # fmt: skip
+    rsync(state, f"{args.adapter}/", f"root@{state['host']}:{ADAPTER}/")
+    if args.worker_key:
+        rsync(state, str(args.worker_key), f"root@{state['host']}:{WORKER_KEY}")
+        on_pod(state, f"chmod 600 {WORKER_KEY}")
+    on_pod(state, BOOTSTRAP)
+
+
+def command_run(args: argparse.Namespace) -> None:
+    state = load_state()
+    gpus = len(on_pod(state, "nvidia-smi -L", capture=True).splitlines())
+    if gpus != TRAIN_GPUS + 1:
+        raise SystemExit(f"the pod has {gpus} GPUs, not {TRAIN_GPUS + 1}")
+    extra = []
+    if args.max_steps:
+        extra.append(f"--max_steps={args.max_steps}")
+    if args.opd_hints:
+        extra += [f"--opd_hints={args.opd_hints}", f"--opd_beta={args.opd_beta}"]
+    extra += args.override
+    script = RUN.format(
+        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, worker_port=WORKER_PORT, worker_key=WORKER_KEY,
+        worker_ssh=args.worker_ssh, server_gpu=TRAIN_GPUS, model=MERGED, template=args.chat_template, port=SERVER_PORT,
+        train_gpus=",".join(map(str, range(TRAIN_GPUS))), nproc=TRAIN_GPUS, config=args.config,
+        extra=shlex.join(extra),
+    )  # fmt: skip
+    on_pod(state, f"mkdir -p {LOGS} && cat > {DATA_ROOT}/run.sh <<'RUN_EOF'\n{script}RUN_EOF\n")
+    on_pod(
+        state,
+        f"tmux kill-session -t grpo 2>/dev/null; tmux new -d -s grpo 'bash {DATA_ROOT}/run.sh > {LOGS}/run.log 2>&1'",
+    )
+    sys.stdout.write(f"started; follow with: {shlex.join(ssh_command(state))} tail -f {LOGS}/run.log\n")
+
+
+def command_status(args: argparse.Namespace) -> None:
+    state = load_state()
+    sys.stdout.write(balance() + "\n")
+    on_pod(
+        state,
+        f"nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv,noheader; "
+        f"cat {LOGS}/exit_code 2>/dev/null && echo '(exit code)'; tail -n {args.lines} {LOGS}/run.log",
+        check=False,
+    )
+
+
+def command_fetch(args: argparse.Namespace) -> None:
+    state = load_state()
+    args.to.mkdir(parents=True, exist_ok=True)
+    rsync(state, f"root@{state['host']}:{DATA_ROOT}/runs", f"root@{state['host']}:{LOGS}", f"{args.to}/")
+
+
+def command_down(args: argparse.Namespace) -> None:
+    state = load_state()
+    graphql(TERMINATE, {"input": {"podId": state["id"]}})
+    POD_STATE.unlink()
+    sys.stdout.write(f"terminated pod {state['id']}; {balance()}\n")
+
+
+def command_watch(args: argparse.Namespace) -> None:
+    """Every few minutes: when the run has exited, or its log has not grown for `--stall-minutes`, fetch the run's
+    files and terminate the pod."""
+    state = load_state()
+    while True:
+        probe = on_pod(
+            state, f"cat {LOGS}/exit_code 2>/dev/null || echo running; echo $(( $(date +%s) - $(stat -c %Y {LOGS}/run.log) ))",
+            check=False, capture=True,
+        ).split()  # fmt: skip
+        if len(probe) == 2:
+            exit_code, idle_seconds = probe[0], int(probe[1])
+            sys.stdout.write(f"{time.strftime('%H:%M:%S')} {exit_code} idle {idle_seconds}s; {balance()}\n")
+            if exit_code != "running" or idle_seconds > args.stall_minutes * 60:
+                command_fetch(argparse.Namespace(to=args.fetch_to))
+                command_down(args)
+                return
+        sys.stdout.flush()
+        time.sleep(args.interval)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    up = commands.add_parser("up", help="create the pod and wait for SSH")
+    up.add_argument("--name", default="bro-webarena-grpo")
+    up.add_argument("--disk-gb", type=int, default=600)
+    bootstrap = commands.add_parser("bootstrap", help="copy the checkout and adapter, install SGLang, build the model")
+    bootstrap.add_argument("--adapter", type=Path, default=Path.home() / "bro-results/grpo/adapters/sft3")
+    bootstrap.add_argument("--worker-key", type=Path, help="private key the pod logs in to the site host with")
+    run = commands.add_parser("run", help="start SGLang, Ray and the trainer in a tmux session on the pod")
+    run.add_argument("--config", required=True, help="config path inside the checkout")
+    run.add_argument("--worker-ssh", required=True, help="user@host of the site host running bro_webarena.worker")
+    run.add_argument("--chat-template", default=f"{SNAPSHOT}/tokenizer-compat/chat_template.jinja")
+    run.add_argument("--max-steps", type=int, default=0)
+    run.add_argument("--opd-hints", help="hints JSONL inside the checkout; turns on the distillation term")
+    run.add_argument("--opd-beta", type=float, default=1.0)
+    run.add_argument("override", nargs="*", help="extra --key=value overrides for the Halo script, after --")
+    status = commands.add_parser("status", help="GPU memory, exit code and the end of the run log")
+    status.add_argument("--lines", type=int, default=30)
+    fetch = commands.add_parser("fetch", help="copy the run directories and logs off the pod")
+    fetch.add_argument("--to", type=Path, required=True)
+    commands.add_parser("down", help="terminate the pod")
+    watch = commands.add_parser("watch", help="fetch and terminate when the run ends or stalls")
+    watch.add_argument("--fetch-to", type=Path, required=True)
+    watch.add_argument("--stall-minutes", type=int, default=40)
+    watch.add_argument("--interval", type=int, default=120)
+    args = parser.parse_args()
+    {
+        "up": command_up, "bootstrap": command_bootstrap, "run": command_run, "status": command_status,
+        "fetch": command_fetch, "down": command_down, "watch": command_watch,
+    }[args.command](args)  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()
