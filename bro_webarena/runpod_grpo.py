@@ -45,11 +45,16 @@ SERVER_PORT = 30000
 WORKER_PORT = 8010
 TRAIN_GPUS = 2
 SGLANG_IMAGE = "public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0"
-# Tried in order; each with the Halo image its architecture needs. Three GPUs: two train, one serves.
+BLACKWELL_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+HOPPER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# Tried in order of price for the run, each with the Halo image its architecture needs: community cloud first, since
+# RunPod's secure cloud charges 35% to 65% more for the same GPU. Three GPUs: two train, one serves.
 GPU_CHOICES = (
-    ("NVIDIA B200", "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"),
-    ("NVIDIA B300 SXM6 AC", "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"),
-    ("NVIDIA H200", "public.ecr.aws/whitecircle/halo:hopper-1.3.0"),
+    ("NVIDIA B200", BLACKWELL_IMAGE, "COMMUNITY"),
+    ("NVIDIA B300 SXM6 AC", BLACKWELL_IMAGE, "COMMUNITY"),
+    ("NVIDIA B200", BLACKWELL_IMAGE, "SECURE"),
+    ("NVIDIA B300 SXM6 AC", BLACKWELL_IMAGE, "SECURE"),
+    ("NVIDIA H200", HOPPER_IMAGE, "COMMUNITY"),
 )
 # The Halo image has no SSH server: the pod installs one, authorizes PUBLIC_KEY and idles.
 POD_START = (
@@ -185,7 +190,7 @@ def on_pod(state: dict, script: str, *, check: bool = True, capture: bool = Fals
 
 def rsync(state: dict, *paths: str) -> None:
     transport = " ".join(["ssh", "-i", str(SSH_KEY), "-p", str(state["port"]), *SSH_OPTIONS])
-    subprocess.run(["rsync", "-az", "--info=progress2", "-e", transport, *paths], check=True)
+    subprocess.run(["rsync", "-az", "--no-owner", "--no-group", "--info=stats1", "-e", transport, *paths], check=True)
 
 
 def balance() -> str:
@@ -197,9 +202,9 @@ def deploy(name: str, disk_gb: int) -> dict:
     """Deploy the first GPU choice with capacity; raises when none has any."""
     public_key = ensure_ssh_key()
     failures = []
-    for gpu, image in GPU_CHOICES:
+    for gpu, image, cloud in GPU_CHOICES:
         pod_input = {
-            "cloudType": "ALL",
+            "cloudType": cloud,
             "gpuTypeId": gpu,
             "gpuCount": TRAIN_GPUS + 1,
             "name": name,
@@ -216,11 +221,11 @@ def deploy(name: str, disk_gb: int) -> dict:
         try:
             pod = graphql(DEPLOY, {"input": pod_input})["podFindAndDeployOnDemand"]
         except RuntimeError as error:
-            failures.append(f"{gpu}: {error}")
+            failures.append(f"{gpu} ({cloud}): {error}")
             continue
         if pod:
             return {"id": pod["id"], "gpu": gpu, "image": image, "cost_per_hour": pod["costPerHr"]}
-        failures.append(f"{gpu}: no pod returned")
+        failures.append(f"{gpu} ({cloud}): no pod returned")
     raise SystemExit("no GPU choice had capacity:\n" + "\n".join(failures))
 
 
