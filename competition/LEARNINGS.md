@@ -159,6 +159,8 @@ Dec 9, from round 3 again, with two changes: only the data after `done OPERATION
 
 ## What the literature says
 
+A second review on Dec 11, 2026, of web-agent RL papers from June to November 2026, is in the last section of `LAMBDA_PLAN.md`. It found smaller RL gains on fixed task sets than the papers below suggest, and no consistent advantage for self-distillation over plain GRPO.
+
 A review of published work on Dec 10, 2026, read against the runs above. Two research agents read the arXiv abstracts or pages and the lab blogs cited here. They did not open the full text of every paper, and none of the claims below was rerun by us. Where a line is our own reading and not a paper's, it says so.
 
 Each of the two methods was a reasonable choice. The way each was configured goes against what the papers report, and that accounts for both results.
