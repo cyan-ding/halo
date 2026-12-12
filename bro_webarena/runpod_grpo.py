@@ -150,11 +150,23 @@ exit $STATUS
 # Runs on the pod in tmux: folds each trained adapter onto the round-3 model, serves every model on its own GPU, and
 # scores them all on the held-out split at once. Results land under {data}/runs/evals, which `fetch` copies.
 EVALUATE = """cd {checkout}
-python -m pytest -q -p no:cacheprovider bro_webarena/tests/test_fold_adapters.py || {{ echo 1 > {logs}/exit_code; exit 1; }}
+score() {{  # name port examples samples output
+  python bro_webarena/evaluate.py --training_config {config} --dataset {tasks} --split test --context_fields task_id \\
+    --id_field task_id --group_by site --num_examples $3 --num_samples $4 --max_workers {workers} \\
+    --base_url http://127.0.0.1:$2/v1 --model planner --output_path $5.json --save_trajectories $5-trajectories.jsonl
+}}
+fail() {{ echo "$1"; echo 1 > {logs}/exit_code; exit 1; }}
+# The eval's own parser on the real argument line, before any fold or server.
+python -c "import sys; sys.argv = sys.argv[1:]; from scripts.environments.inference.eval_env import parse_args; parse_args()" \\
+  bro_webarena/evaluate.py --training_config {config} --dataset {tasks} --split test --context_fields task_id \\
+  --id_field task_id --group_by site --num_examples 0 --num_samples {samples} --max_workers {workers} \\
+  --base_url http://127.0.0.1:30000/v1 --model planner --output_path x.json --save_trajectories x.jsonl \\
+  || fail "the eval arguments do not parse"
+python -m pytest -q -p no:cacheprovider bro_webarena/tests/test_fold_adapters.py || fail "the fold test failed"
 for spec in {folds}; do
   name=${{spec%%=*}}; adapter=${{spec#*=}}
   if [ ! -f {data}/merged/$name/model-folded.safetensors ]; then
-    python bro_webarena/fold_adapters.py {snapshot} {data}/merged/$name {base_adapter} $adapter || {{ echo 1 > {logs}/exit_code; exit 1; }}
+    python bro_webarena/fold_adapters.py {snapshot} {data}/merged/$name {base_adapter} $adapter || fail "fold $name failed"
     for path in {merged}/*; do
       case "$(basename "$path")" in *.safetensors|model.safetensors.index.json|config.json) ;; *) cp -L "$path" {data}/merged/$name/ ;; esac
     done
@@ -162,25 +174,27 @@ for spec in {folds}; do
 done
 mkdir -p {data}/runs/evals
 gpu=0
+SERVERS=""
 for name in {names}; do
-  model={data}/merged/$name
-  serve $model $gpu $((30000 + gpu)) {logs}/sglang-$name.log &
+  curl -sf http://127.0.0.1:$((30000 + gpu))/health > /dev/null || serve {data}/merged/$name $gpu $((30000 + gpu)) {logs}/sglang-$name.log &
+  SERVERS="$SERVERS $!"
   gpu=$((gpu + 1))
 done
-wait
+# Not a bare `wait`: the worker tunnel's loop is a background job that never ends.
+for job in $SERVERS; do wait $job; done
 [ ! -f {logs}/exit_code ] || exit 1
+score sft3 30000 1 1 {data}/runs/evals/smoke > {logs}/eval-smoke.log 2>&1 || fail "the one-episode smoke eval failed"
+echo "smoke eval passed"
 gpu=0
 EVALS=""
 for name in {names}; do
-  python bro_webarena/evaluate.py --training_config {config} --dataset {tasks} --split test --context_fields task_id \\
-    --id_field task_id --group_by site --num_examples 0 --num_samples {samples} --max_workers {workers} \\
-    --base_url http://127.0.0.1:$((30000 + gpu))/v1 --model planner --output_path {data}/runs/evals/$name.json \\
-    --save_trajectories --trajectory_dir {data}/runs/evals/$name-trajectories > {logs}/eval-$name.log 2>&1 &
+  score $name $((30000 + gpu)) 0 {samples} {data}/runs/evals/$name > {logs}/eval-$name.log 2>&1 &
   EVALS="$EVALS $!"
   gpu=$((gpu + 1))
 done
 STATUS=0
 for job in $EVALS; do wait $job || STATUS=1; done
+echo "evals finished: $STATUS"
 echo $STATUS > {logs}/exit_code
 exit $STATUS
 """
