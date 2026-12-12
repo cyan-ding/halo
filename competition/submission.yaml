@@ -109,12 +109,12 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "https://huggingface.co/blueplus/bro-webarena-qwen4-adapters"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml"            # path of the Halo config you trained with
   command: "CUDA_VISIBLE_DEVICES=0,1 RAY_ADDRESS=auto torchrun --nproc_per_node=2 bro_webarena/train.py bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --rollout_server_url=http://127.0.0.1:30000 --opd_hints=/checkout/bro_webarena/data/read_only/route_hints.jsonl --opd_beta=0.1"           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: "bro_webarena/task_split.py"      # path of the code that generated it
+  dataset: "https://huggingface.co/datasets/blueplus/bro-webarena-tasks"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "bro_webarena/task_split.py (task split), bro_webarena/sft_rows.py (SFT rows from solved episodes), bro_webarena/drive.py (episode collection)"      # path of the code that generated it
   generated_with: ["Modal: Qwen/Qwen4-35B-A3B and its own SFT rounds (solved rollouts on the training tasks, for the SFT rows)"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner --output_path /data/runs/evals/step20.json"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "bro_webarena/data/read_only/test.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
@@ -156,7 +156,7 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: ["https://github.com/browser-use/browser-use: page-reading ideas from its ultrafast mode, reused in the Bro harness (https://github.com/cyan-ding/bro)"]       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["https://github.com/cyan-ding/bro: the Bro browser agent, whose planner this model is; bro_webarena/ drives it as a Halo environment", "https://github.com/ServiceNow/webarena-verified: the tasks (assets/dataset/webarena-verified.json at commit 6473f72) and their evaluators, which score every episode; it builds on WebArena (https://github.com/web-arena-x/webarena)", "https://hub.docker.com/u/am1n3e: the webarena-verified-shopping, -shopping_admin and -reddit site images the sites run from", "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF: the per-tensor quantization types of its UD-Q2_K_XL build, copied for the 2-bit builds"]       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to

@@ -37,7 +37,10 @@ It scores a model already served at `--base_url`, and needs the WebArena sites a
 
 ## What it builds on
 
-[browser-use](https://github.com/browser-use/browser-use): page-reading ideas from its ultrafast mode, reused in the [Bro](https://github.com/cyan-ding/bro) harness.
+- [Bro](https://github.com/cyan-ding/bro): the browser agent whose planner this model is; `bro_webarena/` drives it as a Halo environment.
+- [WebArena-Verified](https://github.com/ServiceNow/webarena-verified): the tasks and the evaluators that score every episode, built on [WebArena](https://github.com/web-arena-x/webarena).
+- The `am1n3e/webarena-verified-*` site images for shopping, shopping admin and Reddit.
+- [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF): the per-tensor types of its UD-Q2_K_XL build, copied for the 2-bit builds.
 
 ## Limits
 
