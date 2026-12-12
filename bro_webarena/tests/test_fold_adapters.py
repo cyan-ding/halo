@@ -63,3 +63,27 @@ def test_refuses_a_target_the_release_lacks(tmp_path):
     write_adapter(tmp_path / "adapter", torch.zeros(2, 6), torch.zeros(8, 2), alpha=4, r=2)
     with pytest.raises(ValueError, match="not release tensors"):
         fold_adapters(tmp_path / "release", tmp_path / "out", [tmp_path / "adapter"])
+
+
+def test_an_expert_adapter_folds_to_the_runtime_lora_forward(tmp_path):
+    torch.manual_seed(0)
+    bank = "model.language_model.layers.0.mlp.experts.gate_up_proj"
+    experts, hidden, out, rank = 3, 8, 6, 2
+    runtime = torch.randn(experts, hidden, out)
+    write_release(tmp_path / "release", {bank: runtime.transpose(1, 2).contiguous().to(torch.bfloat16)})
+    a, b = torch.randn(experts, hidden, rank), torch.randn(experts, rank, out)
+    (tmp_path / "adapter").mkdir()
+    save_file(
+        {f"base_model.model.{bank}.lora_A": a, f"base_model.model.{bank}.lora_B": b},
+        tmp_path / "adapter" / "adapter_model.safetensors",
+    )
+    config = {"lora_alpha": 32, "r": 16, "ep_expert_lora": {"r": rank, "lora_alpha": 3 * rank}}
+    (tmp_path / "adapter" / "adapter_config.json").write_text(json.dumps(config))
+
+    fold_adapters(tmp_path / "release", tmp_path / "out", [tmp_path / "adapter"])
+
+    x = torch.randn(experts, 4, hidden)
+    lora_forward = torch.bmm(x, runtime.to(torch.bfloat16).float()) + 3 * torch.bmm(torch.bmm(x, a), b)
+    with safe_open(tmp_path / "out" / FOLDED_SHARD, "pt") as shard:
+        folded = shard.get_tensor(bank).float().transpose(1, 2)
+    torch.testing.assert_close(torch.bmm(x, folded), lora_forward, rtol=0.02, atol=0.15)

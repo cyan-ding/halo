@@ -4,6 +4,7 @@
     python bro_webarena/runpod_grpo.py bootstrap --worker-key ~/.ssh/bro_site
     python bro_webarena/runpod_grpo.py run --config bro_webarena/configs/<config>.yaml --worker-ssh ubuntu@<site host>
     python bro_webarena/runpod_grpo.py watch --fetch-to ~/bro-results/runpod   # stall guard: fetch, then terminate
+    python bro_webarena/runpod_grpo.py evaluate --config <config> --worker-ssh ubuntu@<host> --checkpoint step50=<dir>
     python bro_webarena/runpod_grpo.py status | fetch --to <dir> | down
 
 A pod runs no Docker, so the WebArena sites and Bro's worker live on a separate host; the pod reaches the worker
@@ -102,8 +103,9 @@ fi
 echo BOOTSTRAP_DONE
 """
 
-# Runs on the pod in tmux: the tunnel to the worker, SGLang on the last GPU, a Ray head, then the trainer.
-RUN = """set -uo pipefail
+# Shared by the run and the eval scripts on the pod: the image environment, the tunnel to the worker, and `serve`,
+# which starts SGLang on a model, GPU and port and returns once it is healthy.
+POD_PRELUDE = """set -uo pipefail
 # An SSH session does not inherit the image's environment (Triton's CUDA paths, CUDA_HOME, NCCL); PID 1 holds it.
 while IFS= read -r -d '' pair; do export "$pair"; done < /proc/1/environ
 export PYTHONPATH={checkout} HF_HOME={data}/hf HF_DATASETS_CACHE={data}/hf/datasets TMPDIR={data}/tmp
@@ -117,18 +119,24 @@ rm -f {logs}/exit_code
  done) > {logs}/tunnel.log 2>&1 &
 until curl -sf $BRO_WEBARENA_WORKER_URL/health > /dev/null; do sleep 5; done
 echo "worker reachable"
-(cd /sgl-workspace/sglang && env -i HOME=/root VIRTUAL_ENV=/opt/sglang NCCL_CUMEM_ENABLE=1 HF_HOME={data}/hf \\
-   PATH=/opt/sglang/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
-   LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64 CUDA_VISIBLE_DEVICES={server_gpu} \\
-   /opt/sglang/bin/python3 -m sglang.launch_server --model-path {model} --chat-template {template} \\
-   --served-model-name planner --host 127.0.0.1 --port {port} --tp-size 1 --mem-fraction-static 0.85 \\
-   --moe-runner-backend triton) > {logs}/sglang.log 2>&1 &
-SERVER=$!
-until curl -sf http://127.0.0.1:{port}/health > /dev/null; do
-  kill -0 $SERVER 2>/dev/null || {{ echo "SGLang exited before it was healthy"; echo 1 > {logs}/exit_code; exit 1; }}
-  sleep 5
-done
-echo "server healthy"
+serve() {{  # model gpu port log
+  (cd /sgl-workspace/sglang && env -i HOME=/root VIRTUAL_ENV=/opt/sglang NCCL_CUMEM_ENABLE=1 HF_HOME={data}/hf \\
+     PATH=/opt/sglang/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\
+     LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/usr/local/cuda/lib64 CUDA_VISIBLE_DEVICES=$2 \\
+     /opt/sglang/bin/python3 -m sglang.launch_server --model-path $1 --chat-template {template} \\
+     --served-model-name planner --host 127.0.0.1 --port $3 --tp-size 1 --mem-fraction-static 0.85 \\
+     --moe-runner-backend triton) > $4 2>&1 &
+  local server=$!
+  until curl -sf http://127.0.0.1:$3/health > /dev/null; do
+    kill -0 $server 2>/dev/null || {{ echo "SGLang on $1 exited before it was healthy"; echo 1 > {logs}/exit_code; exit 1; }}
+    sleep 5
+  done
+  echo "server healthy: $1 on GPU $2"
+}}
+"""
+
+# Runs on the pod in tmux: SGLang on the last GPU, a Ray head, then the trainer.
+RUN = """serve {model} {server_gpu} {port} {logs}/sglang.log
 ray stop --force > /dev/null 2>&1
 ray start --head --disable-usage-stats --include-dashboard=false --temp-dir=/tmp/ray
 cd {checkout}
@@ -136,7 +144,44 @@ CUDA_VISIBLE_DEVICES={train_gpus} RAY_ADDRESS=auto torchrun --nproc_per_node={np
   --rollout_server_url=http://127.0.0.1:{port} {extra}
 STATUS=$?
 echo $STATUS > {logs}/exit_code
-kill $SERVER
+exit $STATUS
+"""
+
+# Runs on the pod in tmux: folds each trained adapter onto the round-3 model, serves every model on its own GPU, and
+# scores them all on the held-out split at once. Results land under {data}/runs/evals, which `fetch` copies.
+EVALUATE = """cd {checkout}
+python -m pytest -q -p no:cacheprovider bro_webarena/tests/test_fold_adapters.py || {{ echo 1 > {logs}/exit_code; exit 1; }}
+for spec in {folds}; do
+  name=${{spec%%=*}}; adapter=${{spec#*=}}
+  if [ ! -f {data}/merged/$name/model-folded.safetensors ]; then
+    python bro_webarena/fold_adapters.py {snapshot} {data}/merged/$name {base_adapter} $adapter || {{ echo 1 > {logs}/exit_code; exit 1; }}
+    for path in {merged}/*; do
+      case "$(basename "$path")" in *.safetensors|model.safetensors.index.json|config.json) ;; *) cp -L "$path" {data}/merged/$name/ ;; esac
+    done
+  fi
+done
+mkdir -p {data}/runs/evals
+gpu=0
+for name in {names}; do
+  model={data}/merged/$name
+  serve $model $gpu $((30000 + gpu)) {logs}/sglang-$name.log &
+  gpu=$((gpu + 1))
+done
+wait
+[ ! -f {logs}/exit_code ] || exit 1
+gpu=0
+EVALS=""
+for name in {names}; do
+  python bro_webarena/evaluate.py --training_config {config} --dataset {tasks} --split test --context_fields task_id \\
+    --id_field task_id --group_by site --num_examples 0 --num_samples {samples} --max_workers {workers} \\
+    --base_url http://127.0.0.1:$((30000 + gpu))/v1 --model planner --output_path {data}/runs/evals/$name.json \\
+    --save_trajectories --trajectory_dir {data}/runs/evals/$name-trajectories > {logs}/eval-$name.log 2>&1 &
+  EVALS="$EVALS $!"
+  gpu=$((gpu + 1))
+done
+STATUS=0
+for job in $EVALS; do wait $job || STATUS=1; done
+echo $STATUS > {logs}/exit_code
 exit $STATUS
 """
 
@@ -291,17 +336,46 @@ def command_run(args: argparse.Namespace) -> None:
         extra += [f"--opd_hints={args.opd_hints}", f"--opd_beta={args.opd_beta}"]
     extra += args.override
     script = RUN.format(
-        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, worker_port=WORKER_PORT, worker_key=WORKER_KEY,
-        worker_ssh=args.worker_ssh, server_gpu=TRAIN_GPUS, model=MERGED, template=args.chat_template, port=SERVER_PORT,
+        checkout=CHECKOUT, logs=LOGS, server_gpu=TRAIN_GPUS, model=MERGED, port=SERVER_PORT,
         train_gpus=",".join(map(str, range(TRAIN_GPUS))), nproc=TRAIN_GPUS, config=args.config,
         extra=shlex.join(extra),
     )  # fmt: skip
-    on_pod(state, f"mkdir -p {LOGS} && cat > {DATA_ROOT}/run.sh <<'RUN_EOF'\n{script}RUN_EOF\n")
+    start_on_pod(state, args, script)
+
+
+def start_on_pod(state: dict, args: argparse.Namespace, script: str) -> None:
+    """Writes the prelude and `script` to the pod as one file and runs it in tmux, logging to run.log."""
+    prelude = POD_PRELUDE.format(
+        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, worker_port=WORKER_PORT, worker_key=WORKER_KEY,
+        worker_ssh=args.worker_ssh, template=args.chat_template,
+    )  # fmt: skip
+    on_pod(state, f"mkdir -p {LOGS} && cat > {DATA_ROOT}/run.sh <<'RUN_EOF'\n{prelude}{script}RUN_EOF\n")
     on_pod(
         state,
         f"tmux kill-session -t grpo 2>/dev/null; tmux new -d -s grpo 'bash {DATA_ROOT}/run.sh > {LOGS}/run.log 2>&1'",
     )
     sys.stdout.write(f"started; follow with: {shlex.join(ssh_command(state))} tail -f {LOGS}/run.log\n")
+
+
+def command_evaluate(args: argparse.Namespace) -> None:
+    """Copies each named adapter to the pod and starts the eval of the round-3 model and every folded checkpoint."""
+    state = load_state()
+    checkpoints = dict(spec.split("=", 1) for spec in args.checkpoint)
+    if len(checkpoints) + 1 > TRAIN_GPUS + 1:
+        raise SystemExit(f"{len(checkpoints)} checkpoints and the round-3 model need more than the pod's GPUs")
+    folds = []
+    for name, local in checkpoints.items():
+        remote = f"{DATA_ROOT}/adapters/{name}"
+        on_pod(state, f"mkdir -p {remote}")
+        files = [str(Path(local) / file) for file in ("adapter_config.json", "adapter_model.safetensors")]
+        rsync(state, *files, f"root@{state['host']}:{remote}/")
+        folds.append(f"{name}={remote}")
+    script = EVALUATE.format(
+        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, snapshot=SNAPSHOT, base_adapter=ADAPTER, merged=MERGED,
+        folds=" ".join(folds), names=" ".join(["sft3", *checkpoints]), config=args.config, tasks=TASKS,
+        samples=args.samples, workers=args.workers,
+    )  # fmt: skip
+    start_on_pod(state, args, script)
 
 
 def command_status(args: argparse.Namespace) -> None:
@@ -365,6 +439,13 @@ def main() -> None:
     run.add_argument("--opd-hints", help="hints JSONL inside the checkout; turns on the distillation term")
     run.add_argument("--opd-beta", type=float, help="the distillation weight; required with --opd-hints")
     run.add_argument("override", nargs="*", help="extra --key=value overrides for the Halo script, after --")
+    evaluate = commands.add_parser("evaluate", help="score the round-3 model and folded checkpoints on the test split")
+    evaluate.add_argument("--config", required=True, help="the run's config inside the checkout: environment, sampling")
+    evaluate.add_argument("--worker-ssh", required=True, help="user@host of the site host running bro_webarena.worker")
+    evaluate.add_argument("--chat-template", default=f"{SNAPSHOT}/tokenizer-compat/chat_template.jinja")
+    evaluate.add_argument("--checkpoint", action="append", required=True, help="name=local adapter dir; repeatable")
+    evaluate.add_argument("--samples", type=int, default=3, help="episodes per task")
+    evaluate.add_argument("--workers", type=int, default=8, help="concurrent episodes per model")
     status = commands.add_parser("status", help="GPU memory, exit code and the end of the run log")
     status.add_argument("--lines", type=int, default=30)
     fetch = commands.add_parser("fetch", help="copy the run directories and logs off the pod")
@@ -377,7 +458,7 @@ def main() -> None:
     args = parser.parse_args()
     {
         "up": command_up, "bootstrap": command_bootstrap, "run": command_run, "status": command_status,
-        "fetch": command_fetch, "down": command_down, "watch": command_watch,
+        "fetch": command_fetch, "down": command_down, "watch": command_watch, "evaluate": command_evaluate,
     }[args.command](args)  # fmt: skip
 
 
