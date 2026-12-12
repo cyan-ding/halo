@@ -31,10 +31,10 @@ track: "ft-hf"
 partner_tracks: [modal]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Qwen4-35B-A3B as the planner of a local browser agent: self-play SFT, then GRPO with route-hinted self-distillation on failed rollouts"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "bro_webarena/ makes the Bro browser agent on three self-hosted WebArena-Verified sites a Halo environment (one planner call per turn, scored by WebArena-Verified's checkers) and post-trains Qwen/Qwen4-35B-A3B on it in two stages with no change to Halo's own code. Stage 1 is three rounds of LoRA SFT on the model's own shortest solved episodes. Stage 2 is online environmental GRPO from the round-3 model (LoRA r16 on attention, the GatedDeltaNet projections and every routed expert; Muon; dr_grpo; routing replay; a reward that charges a wrong answer and looping) with a self-distillation term on failed rollouts only (bro_webarena/opd_trainer.py): the divergence from the frozen round-3 model, which is shown a per-task route hint that never holds the answer. The submitted model is step 20 of stage 2. The train and held-out tasks share no intent template."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,10 +54,10 @@ base_commit: "f08583f65e4bb927f0f3d61d6d16daaa01ef7824"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  command: "python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner --output_path /data/runs/evals/step20.json --save_trajectories /data/runs/evals/step20-trajectories.jsonl"       # ONE command that reproduces your result
+  config: "bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml"        # path of the configuration it uses, if any
+  gpus: 3           # GPUs it needs, 1 to 8, on one node
+  hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -68,18 +68,25 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
+  metric: "task success on held-out WebArena-Verified tasks, through the Bro harness"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "percent of episodes solved"
   baseline: null    # headline number WITHOUT your change (base commit, or the base model)
   value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
+  repeats: 3     # how many times you measured each side. At least 3.
   seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "Two protocols; each point names its own. A: the 146 held-out tasks, three greedy passes, bf16 on one Modal B200, sites reset before each pass. B: the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0 and top_p 1.0, thinking off, 400 reply tokens, 25 steps, all models scored at once on one RunPod pod, SGLang. The base model was measured under A only and the submitted step-20 model under B only, so baseline and value are left empty: no pair of numbers compares the two under one protocol."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+    - {label: "A: base Qwen4 vs GRPO from base, 60 steps", baseline: 22.8, value: 21.2}
+    - {label: "A: base Qwen4 vs SFT round 1", baseline: 22.8, value: 30.6}
+    - {label: "A: base Qwen4 vs SFT round 2", baseline: 22.8, value: 36.1}
+    - {label: "A: base Qwen4 vs SFT round 3", baseline: 22.8, value: 36.3}
+    - {label: "A: base Qwen4 vs GRPO from SFT round 3, 80 steps", baseline: 22.8, value: 36.8}
+    - {label: "B: SFT round 3 (not the base model) vs GRPO with self-distillation, step 20 (submitted)", baseline: 36.0, value: 40.4}
+    - {label: "B: SFT round 3 (not the base model) vs GRPO with self-distillation, step 50", baseline: 36.0, value: 39.1}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -104,13 +111,13 @@ optimization:
 finetune:
   checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
+  recipe: "bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml"            # path of the Halo config you trained with
+  command: "CUDA_VISIBLE_DEVICES=0,1 RAY_ADDRESS=auto torchrun --nproc_per_node=2 bro_webarena/train.py bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --rollout_server_url=http://127.0.0.1:30000 --opd_hints=/checkout/bro_webarena/data/read_only/route_hints.jsonl --opd_beta=0.1"           # the training command you ran. Its seed goes in result.seed.
   dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  dataset_code: "bro_webarena/task_split.py"      # path of the code that generated it
+  generated_with: ["Modal: Qwen/Qwen4-35B-A3B and its own SFT rounds (solved rollouts on the training tasks, for the SFT rows)"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner --output_path /data/runs/evals/step20.json"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "bro_webarena/data/read_only/test.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -120,7 +127,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: hosted the three WebArena sites and Bro's browser worker in a sandbox, served the base and tuned models for evals and rollout collection on B200, and ran the LoRA SFT and adapter merges."          # which partner platforms you used, and for what
+  used: "Modal: hosted the three WebArena sites and Bro's browser worker in a sandbox, served the base and tuned models for evals and rollout collection on B200, ran the three LoRA SFT rounds and the adapter merges, and ran online GRPO (80 steps) and two on-policy distillation runs with the trainer and its SGLang server in one container on three B200s."          # which partner platforms you used, and for what
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -156,9 +163,9 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: [{name: "Claude Code", model: "claude-fable-5-2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+agents: [{name: "Claude Code", model: "claude-fable-5-2"}, {name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "The submitted model is a chain: SFT round 3 (bro_webarena/configs/qwen4-35b-a3b-webarena-sft.yaml, trained on Modal) folded into the release, then step 20 of the GRPO run in finetune.recipe, trained on one RunPod pod of 3 B200 (two train, one serves SGLang) with the WebArena sites and Bro's worker on a separate Lambda host. The commands in run.command and finetune.eval_command score a model already served at --base_url and need that site host (bro_webarena/site_host.py, bro_webarena/worker.py) and BRO_WEBARENA_WORKER_URL; bro_webarena/runpod_grpo.py evaluate runs the whole eval. /data/tasks is the dataset runpod_grpo.py bootstrap saves from bro_webarena/data/read_only/train_pool.jsonl and test.jsonl. The Halo version is 1.3.0 (base_commit); nothing under halo/ changed. competition/LEARNINGS.md and competition/HANDOFF.md hold every run, including the ones that did not help."           # free form: anything else the judges should know
+limitations: "The gain of the submitted step-20 model over SFT round 3 is not outside the noise: +4.4 points paired by task under protocol B, 95% bootstrap interval -0.9 to +9.8. The base model has no measurement under protocol B and step 20 none under protocol A. Protocol B covers only tasks that do not change a site. GRPO from the base model lowered the score, and GRPO from round 3 without distillation left it level. Three WebArena sites only (shopping, shopping admin, reddit). The run's seed was the Halo default and is not recorded here. The pass rate of the 2-bit GGUF builds is unmeasured. The eval needs self-hosted WebArena sites, so it does not fit a rerun without them."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
