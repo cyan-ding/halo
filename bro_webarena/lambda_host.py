@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from bro_webarena.site_host import BRO_COMMIT, BRO_REPOSITORY, PYTHON_PACKAGES, SITES, WORKER_PORT
+from bro_webarena.site_host import WORKER_PORT, sites_script, worker_install_script, worker_start_script
 
 API = "https://cloud.lambda.ai/api/v1"
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -135,49 +135,9 @@ def up() -> None:
     sys.stdout.write(f"host: {instance['ip']}\n")
 
 
-def _sites_script() -> str:
-    """Bash that re-creates every site container and waits until each control service reports healthy."""
-    lines = ["set -euo pipefail"]
-    for name, (image, web_port, control_port) in SITES.items():
-        lines += [
-            f"sudo docker rm -f {name} >/dev/null 2>&1 || true",
-            f"sudo docker run -d --name {name} -p {web_port}:80 -p {control_port}:8877 {image} >/dev/null",
-        ]
-    ports = " ".join(str(control_port) for _, _, control_port in SITES.values())
-    lines += [
-        "deadline=$((SECONDS + 600))",
-        f"for port in {ports}; do",
-        '  until [ "$(curl -s -o /dev/null -w "%{http_code}" -m 10 http://localhost:$port/status)" = 200 ]; do',
-        '    if [ $SECONDS -gt $deadline ]; then echo "site on control port $port not healthy after 10 minutes"; '
-        "exit 1; fi",
-        "    sleep 5",
-        "  done",
-        "done",
-        'echo "sites healthy"',
-    ]
-    return "\n".join(lines) + "\n"
-
-
 def setup(host: str) -> None:
     """Pull the sites, install the worker's Python, Chromium and Bro, copy this package over and start the worker."""
-    pulls = "\n".join(f"sudo docker pull -q {image} &" for image, _, _ in SITES.values())
-    packages = " ".join(shlex.quote(package) for package in PYTHON_PACKAGES)
-    _ssh(
-        host,
-        f"""set -euo pipefail
-{pulls}
-command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-[ -x {VENV}/bin/python ] || uv venv --python 3.12 {VENV}
-uv pip install --python {VENV}/bin/python {packages}
-sudo {VENV}/bin/patchright install-deps chromium >/dev/null
-{VENV}/bin/patchright install chromium
-[ -d ~/bro ] || git clone -q {BRO_REPOSITORY} ~/bro
-git -C ~/bro fetch -q && git -C ~/bro checkout -q {BRO_COMMIT}
-mkdir -p ~/app
-wait
-""",
-    )
+    _ssh(host, worker_install_script(VENV, "~/bro", docker="sudo docker", root="sudo") + "mkdir -p ~/app\n")
     subprocess.run(
         [
             "rsync", "-a", "--delete", "--exclude", "tests", "--exclude", "__pycache__",
@@ -186,21 +146,8 @@ wait
         ],
         check=True,
     )  # fmt: skip
-    _ssh(host, _sites_script())
-    _ssh(
-        host,
-        f"""set -euo pipefail
-pkill -f "uvicorn bro_webarena.worker" || true
-cd ~/app
-PYTHONPATH=$HOME/bro:$HOME/app setsid nohup {VENV}/bin/uvicorn bro_webarena.worker:build_app --factory \\
-    --host 127.0.0.1 --port {WORKER_PORT} > ~/worker.log 2>&1 < /dev/null &
-for _ in $(seq 60); do
-  curl -sf -m 5 http://127.0.0.1:{WORKER_PORT}/health >/dev/null && echo "worker healthy" && exit 0
-  sleep 2
-done
-echo "the worker did not answer in two minutes:"; tail -20 ~/worker.log; exit 1
-""",
-    )
+    _ssh(host, sites_script(docker="sudo docker"))
+    _ssh(host, worker_start_script(VENV, "$HOME/bro", "$HOME/app", "~/worker.log"))
     sys.stdout.write(
         f"tunnel: ssh {shlex.join(SSH_OPTIONS)} -N -L {WORKER_PORT}:127.0.0.1:{WORKER_PORT} {USER}@{host}\n"
         f"worker: http://127.0.0.1:{WORKER_PORT}\n"
@@ -245,7 +192,7 @@ def main() -> None:
     elif args.command == "setup":
         setup(args.host)
     elif args.command == "reset":
-        _ssh(args.host, _sites_script())
+        _ssh(args.host, sites_script(docker="sudo docker"))
     elif args.command == "status":
         status(args.host)
     else:
