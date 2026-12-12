@@ -19,10 +19,14 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Result
 
-Task success in percent of episodes solved, on held-out tasks that share no intent template with the training tasks. Two protocols were measured, and no pair of numbers compares the base model with the submitted one under the same protocol, so the manifest's headline fields are empty.
+Task success in percent of episodes solved, on held-out tasks that share no intent template with the training tasks. Under protocol A (the 146 held-out tasks, three greedy passes, sites re-created before each), the base model solves 22.8% and the submitted step-20 model 36.5%: +13.7 points paired by task, 95% bootstrap interval +8.2 to +19.2. The base was scored on one B200 and step 20 on one H200; SFT round 3, scored on both, gave 36.3 on each.
 
-- Protocol A, the 146 held-out tasks, three greedy passes, one B200: base Qwen4 22.8, GRPO from base 21.2, SFT round 1 30.6, round 2 36.1, round 3 36.3, GRPO from round 3 (80 steps) 36.8.
-- Protocol B, the 75 read-only held-out tasks, 3 sampled episodes each: SFT round 3 36.0, GRPO with self-distillation at step 20 (submitted) 40.4, at step 50 39.1.
+Nearly all of that gain comes from SFT. Step 20 over SFT round 3 is +0.2 points under protocol A (interval -3.2 to +3.4).
+
+- Protocol A, every model: base 22.8, GRPO from base 21.2, SFT round 1 30.6, round 2 36.1, round 3 36.3, GRPO from round 3 (80 steps) 36.8, GRPO with self-distillation at step 20 (submitted) 36.5.
+- Protocol B, the 75 read-only held-out tasks, 3 sampled episodes each: base 21.8, SFT round 3 36.0, step 20 40.4, step 50 39.1. Step 20 over round 3 is +4.4 points (interval -0.9 to +10.2).
+
+`competition/results/held_out.csv` holds every episode behind these numbers.
 
 ## How to reproduce
 
@@ -30,7 +34,7 @@ Task success in percent of episodes solved, on held-out tasks that share no inte
 python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20
 ```
 
-It scores the submitted model on the 146 held-out tasks: three greedy passes, the sites re-created from their images before each. With no `--adapter` it scores the base model the same way. It needs one GPU node with Docker and about 400 GB under `--work`: it starts the three WebArena-Verified sites and Bro's worker, folds the adapters from [blueplus/bro-webarena-qwen4-adapters](https://huggingface.co/blueplus/bro-webarena-qwen4-adapters) into the release in the Halo image, and serves the model with Halo's SGLang image. `bro_webarena/eval_table.py` rebuilds every number in the manifest from the stored episodes. Training ran on 3 B200: two train, one serves SGLang (`finetune.command`).
+It scores the submitted model on the 146 held-out tasks: three greedy passes, the sites re-created from their images before each. With no `--adapter` it scores the base model the same way. It needs one GPU node with Docker and about 400 GB under `--work`: it starts the three WebArena-Verified sites and Bro's worker, folds the adapters from [blueplus/bro-webarena-qwen4-adapters](https://huggingface.co/blueplus/bro-webarena-qwen4-adapters) into the release in the Halo image, and serves the model with Halo's SGLang image. `bro_webarena/eval_table.py` rebuilds every number in the manifest from the stored episodes. Training ran on 3 B200: two train, one serves SGLang (`finetune.command`). The command was written after the measurements from the pieces they used and has not been run end to end itself.
 
 ## What it builds on
 

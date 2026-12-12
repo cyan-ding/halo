@@ -126,6 +126,21 @@ A separate eval after the run (`runpod_grpo.py evaluate`, Dec 12) scored the rou
 
 Paired by task, step 20 is +4.4 points over round three (95% bootstrap interval −0.9 to +9.8; 15 tasks better, 9 worse) and step 50 +3.1 (−4.0 to +9.8). Neither gain is outside the noise. The report's `success@1` counts only the first of the 3 episodes (42.7%, 38.7%, 37.3%) and should not be quoted. The in-run step-50 reading of 47% was one pass and is not borne out here. Results and trajectories are in `~/bro-results/runpod-eval/fetch/runs/evals/`; the run's checkpoints, `trainer_state.json` and per-step rollout parquet are in `~/bro-results/runpod/fetch/`. The run cost about $185 and the eval about $20 (the RunPod balance fell $17.59, plus the site host), plus about $22 for a first eval attempt that failed on a wrong flag.
 
+### 6. One-protocol eval of base, round three and step 20 (done, Dec 12)
+
+Base under protocol B, and round three (as a control for the new hardware) and step 20 under protocol A, in one session: one RunPod pod of 3 H200 serving the three models, three Lambda site hosts, about $45. Episodes are in `bro-webarena-runs/protocol-a-dec12/`; `competition/results/held_out.csv` holds every episode of every protocol, built by `bro_webarena/eval_table.py`.
+
+| Model | A, solved per pass of 146 | A | B, solved per pass of 75 | B |
+|---|---|---|---|---|
+| Base Qwen4 | 32, 31, 37 (Modal B200) | 22.8% | 16, 19, 14 | 21.8% |
+| SFT round 3 | 52, 53, 54 (Modal B200) | 36.3% | 32, 24, 25 | 36.0% |
+| SFT round 3, rerun | 50, 53, 56 (H200) | 36.3% | | |
+| GRPO+distillation, step 20 | 53, 56, 51 (H200) | 36.5% | 29, 29, 33 | 40.4% |
+
+Paired by task (95% bootstrap intervals): under A, step 20 minus base is +13.7 (+8.2 to +19.2) and step 20 minus round three +0.2 (−3.2 to +3.4); the round-three rerun minus the Modal run is 0.0 (−3.9 to +3.9). Under B, step 20 minus base is +18.7 (+11.1 to +26.7). The gain over the base comes from SFT; GRPO adds nothing measurable under greedy decoding and about 4 points, inside the noise, under sampling.
+
+`bro_webarena/held_out_eval.py` packages protocol A for one GPU node; it has not been run end to end.
+
 ### 4. Held-out eval of the 2-bit builds (builds ready, eval not started)
 
 Every trained model now has a 2-bit build: SFT rounds 1, 2 and 3 (`sft1`, `sft2`, `sft3`), GRPO from round 3 at step 80 (`grpo-sft3`) and the second distillation run at step 5 (`opd2-sft3`). Each is Unsloth's `UD-Q2_K_XL` with the 130 tensors training changed put back in at Q8_0 (attention and SSM projections) or Q5_K (`attn_qkv_gate`); all 130 sit in Unsloth's shard 1, so shard 2 is Unsloth's unchanged.

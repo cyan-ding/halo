@@ -57,7 +57,7 @@ run:
   command: "python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20"       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -70,23 +70,26 @@ run:
 result:
   metric: "task success on held-out WebArena-Verified tasks, through the Bro harness"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "percent of episodes solved"
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
+  baseline: 22.8    # headline number WITHOUT your change (base commit, or the base model)
+  value: 36.5       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: null
-  conditions: "Two protocols; each point names its own. A: the 146 held-out tasks, three greedy passes, bf16 on one Modal B200, sites reset before each pass. B: the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0 and top_p 1.0, thinking off, 400 reply tokens, 25 steps, all models scored at once on one RunPod pod, SGLang. The base model was measured under A only and the submitted step-20 model under B only, so baseline and value are left empty: no pair of numbers compares the two under one protocol."    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: "Headline is protocol A: the 146 held-out tasks, three greedy passes of bro_webarena/drive.py (temperature 0, 400 reply tokens, 25 steps, six episodes at once), the sites re-created from their images before each pass, bf16 served by SGLang on one GPU. The base model was measured on one Modal B200 and the submitted step-20 model on one RunPod H200; SFT round 3, scored on both, gave 36.3 on each, and its paired difference between the two is 0.0 (95% bootstrap interval -3.9 to +3.9). Paired by task, step 20 minus base is +13.7 points (+8.2 to +19.2). Protocol B points: the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0, top_p 1.0, thinking off, scored with bro_webarena/evaluate.py on one RunPod pod. The three protocol-A passes of step 20 took 54 minutes on the H200 once the model was served. competition/results/held_out.csv holds every episode behind every point."    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+    - {label: "A: base Qwen4 vs GRPO with self-distillation from SFT round 3, step 20 (submitted; H200)", baseline: 22.8, value: 36.5}
     - {label: "A: base Qwen4 vs GRPO from base, 60 steps", baseline: 22.8, value: 21.2}
     - {label: "A: base Qwen4 vs SFT round 1", baseline: 22.8, value: 30.6}
     - {label: "A: base Qwen4 vs SFT round 2", baseline: 22.8, value: 36.1}
     - {label: "A: base Qwen4 vs SFT round 3", baseline: 22.8, value: 36.3}
+    - {label: "A: base Qwen4 vs SFT round 3, rerun beside step 20 (H200)", baseline: 22.8, value: 36.3}
     - {label: "A: base Qwen4 vs GRPO from SFT round 3, 80 steps", baseline: 22.8, value: 36.8}
-    - {label: "B: SFT round 3 (not the base model) vs GRPO with self-distillation, step 20 (submitted)", baseline: 36.0, value: 40.4}
-    - {label: "B: SFT round 3 (not the base model) vs GRPO with self-distillation, step 50", baseline: 36.0, value: 39.1}
+    - {label: "B: base Qwen4 vs SFT round 3", baseline: 21.8, value: 36.0}
+    - {label: "B: base Qwen4 vs GRPO with self-distillation, step 20 (submitted)", baseline: 21.8, value: 40.4}
+    - {label: "B: base Qwen4 vs GRPO with self-distillation, step 50", baseline: 21.8, value: 39.1}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -162,10 +165,10 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
+artifacts: ["competition/results/held_out.csv", "competition/results/grpo-opd-trainer_state.json", "https://huggingface.co/buckets/blueplus/bro-webarena-runs"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-fable-5-2"}, {name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "The submitted model is a chain: SFT round 3 (bro_webarena/configs/qwen4-35b-a3b-webarena-sft.yaml, trained on Modal) folded into the release, then step 20 of the GRPO run in finetune.recipe, trained on one RunPod pod of 3 B200 (two train, one serves SGLang) with the WebArena sites and Bro's worker on a separate Lambda host. The commands in run.command and finetune.eval_command score a model already served at --base_url and need that site host (bro_webarena/site_host.py, bro_webarena/worker.py) and BRO_WEBARENA_WORKER_URL; bro_webarena/runpod_grpo.py evaluate runs the whole eval. /data/tasks is the dataset runpod_grpo.py bootstrap saves from bro_webarena/data/read_only/train_pool.jsonl and test.jsonl. The Halo version is 1.3.0 (base_commit); nothing under halo/ changed. competition/LEARNINGS.md and competition/HANDOFF.md hold every run, including the ones that did not help."           # free form: anything else the judges should know
-limitations: "The gain of the submitted step-20 model over SFT round 3 is not outside the noise: +4.4 points paired by task under protocol B, 95% bootstrap interval -0.9 to +9.8. The base model has no measurement under protocol B and step 20 none under protocol A. Protocol B covers only tasks that do not change a site. GRPO from the base model lowered the score, and GRPO from round 3 without distillation left it level. Three WebArena sites only (shopping, shopping admin, reddit). The run's seed was the Halo default and is not recorded here. The pass rate of the 2-bit GGUF builds is unmeasured. The eval needs self-hosted WebArena sites, so it does not fit a rerun without them."     # free form: where it does not help, what it costs, what you did not test
+notes: "The submitted model is a chain: SFT round 3 (bro_webarena/configs/qwen4-35b-a3b-webarena-sft.yaml, trained on Modal) folded into the release, then step 20 of the GRPO run in finetune.recipe, trained on one RunPod pod of 3 B200 (two train, one serves SGLang) with the WebArena sites and Bro's worker on a separate Lambda host. run.command runs the whole protocol-A eval on one GPU node; it was written after the measurements from the same pieces they used (drive.py, the site and worker scripts in bro_webarena/site_host.py, fold_adapters.py) and has not itself been run end to end. bro_webarena/eval_table.py rebuilds every point from the stored episodes, which are public in the runs bucket and the dataset. The Halo version is 1.3.0 (base_commit); nothing under halo/ changed. competition/LEARNINGS.md and competition/HANDOFF.md hold every run, including the ones that did not help."           # free form: anything else the judges should know
+limitations: "The whole gain over the base model comes from SFT: under protocol A step 20 scores +0.2 points over SFT round 3 (95% bootstrap interval -3.2 to +3.4), and under protocol B +4.4 (-0.9 to +10.2), neither outside the noise. GRPO from the base model lowered the score, and GRPO from round 3 without distillation left it level. Protocol B covers only tasks that do not change a site. Three WebArena sites only (shopping, shopping admin, reddit). The base and the submitted model were scored under protocol A on different GPU types (B200, H200); the round-3 control scored the same on both. The run's seed was the Halo default and is not recorded here. The pass rate of the 2-bit GGUF builds is unmeasured. The eval needs self-hosted WebArena sites."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
