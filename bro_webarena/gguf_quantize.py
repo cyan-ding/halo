@@ -25,6 +25,8 @@ from bro_webarena.qwen4_checkpoint import COMPAT_TOKENIZER_DIR
 
 # Type of a tensor the reference does not hold, such as the MTP block: high enough not to matter, and small.
 UNMATCHED_TYPE = "Q8_0"
+# Types llama-quantize converts without the importance matrix, which can be shaped unlike the tensor (a conv kernel).
+UNQUANTIZED_TYPES = frozenset({"F32", "F16", "BF16"})
 
 
 def reference_types(shards: list[Path]) -> dict[str, str]:
@@ -72,28 +74,33 @@ def quantize_like(args: argparse.Namespace) -> None:
     calibration, types = work / "calibration.txt", work / "types.txt"
     bin_dir = args.llama_cpp / "build" / "bin"
     expected = reference_types(args.reference)
-    turns = write_calibration(args.calibration, args.release, calibration, args.calibration_chars, seed=0)
-    print(f"calibration: {turns} planner turns, {calibration.stat().st_size} bytes", flush=True)
-    convert_to_bf16(args.merged, args.release, work / "checkpoint", full, args.llama_cpp)
-    # The importance matrix is computed on a Q8_0 copy, which fits one GPU where bf16 does not.
-    subprocess.run([str(bin_dir / "llama-quantize"), str(full), str(draft), "Q8_0"], check=True)
-    subprocess.run(
-        [str(bin_dir / "llama-imatrix"), "-m", str(draft), "-f", str(calibration), "-o", str(imatrix),
-         "-ngl", "99", "-c", "4096", "--chunks", str(args.chunks)],
-        check=True,
-    )  # fmt: skip
-    draft.unlink()
+    # A rerun after a failed quantization reuses the conversion and the importance matrix it left in `work`.
+    if not imatrix.exists():
+        turns = write_calibration(args.calibration, args.release, calibration, args.calibration_chars, seed=0)
+        print(f"calibration: {turns} planner turns, {calibration.stat().st_size} bytes", flush=True)
+        convert_to_bf16(args.merged, args.release, work / "checkpoint", full, args.llama_cpp)
+        # The importance matrix is computed on a Q8_0 copy, which fits one GPU where bf16 does not.
+        subprocess.run([str(bin_dir / "llama-quantize"), str(full), str(draft), "Q8_0"], check=True)
+        subprocess.run(
+            [str(bin_dir / "llama-imatrix"), "-m", str(draft), "-f", str(calibration), "-o", str(imatrix),
+             "-ngl", "99", "-c", "4096", "--chunks", str(args.chunks)],
+            check=True,
+        )  # fmt: skip
+        draft.unlink()
     names = [tensor.name for tensor in gguf.GGUFReader(full).tensors]
     unmatched = [name for name in names if name not in expected]
     print(f"{len(names)} tensors; {len(unmatched)} not in the reference, kept at {UNMATCHED_TYPE}: {unmatched[:6]}")
     types.write_text("".join(f"^{re.escape(name)}$={expected[name]}\n" for name in names if name in expected))
+    excluded = [arg for name in names if expected.get(name) in UNQUANTIZED_TYPES for arg in ("--exclude-weights", name)]
+    partial = args.output.with_suffix(".partial")
     subprocess.run(
-        [str(bin_dir / "llama-quantize"), "--imatrix", str(imatrix), "--tensor-type-file", str(types),
-         str(full), str(args.output), UNMATCHED_TYPE],
+        [str(bin_dir / "llama-quantize"), "--imatrix", str(imatrix), *excluded, "--tensor-type-file", str(types),
+         str(full), str(partial), UNMATCHED_TYPE],
         check=True,
     )  # fmt: skip
+    verify_types(partial, expected)
+    partial.rename(args.output)
     full.unlink()
-    verify_types(args.output, expected)
     print(f"wrote {args.output}: {args.output.stat().st_size / 1e9:.2f} GB, every tensor in the reference's type")
 
 
