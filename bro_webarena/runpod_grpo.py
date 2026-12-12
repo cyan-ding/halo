@@ -105,13 +105,15 @@ echo BOOTSTRAP_DONE
 
 # Shared by the run and the eval scripts on the pod: the image environment, the tunnel to the worker, and `serve`,
 # which starts SGLang on a model, GPU and port and returns once it is healthy.
-POD_PRELUDE = """set -uo pipefail
+IMAGE_PRELUDE = """set -uo pipefail
 # An SSH session does not inherit the image's environment (Triton's CUDA paths, CUDA_HOME, NCCL); PID 1 holds it.
 while IFS= read -r -d '' pair; do export "$pair"; done < /proc/1/environ
 export PYTHONPATH={checkout} HF_HOME={data}/hf HF_DATASETS_CACHE={data}/hf/datasets TMPDIR={data}/tmp
 export HALO_DATA_ROOT={data} PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True DIST_NCCL_TIMEOUT_MINUTES=60
-export BRO_WEBARENA_WORKER_URL=http://127.0.0.1:{worker_port}
 rm -f {logs}/exit_code
+fail() {{ echo "$1"; echo 1 > {logs}/exit_code; exit 1; }}
+"""
+POD_PRELUDE = """export BRO_WEBARENA_WORKER_URL=http://127.0.0.1:{worker_port}
 (while true; do
    ssh -N -i {worker_key} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \\
      -o ExitOnForwardFailure=yes -L {worker_port}:127.0.0.1:{worker_port} {worker_ssh}
@@ -155,7 +157,6 @@ score() {{  # name port examples samples output
     --id_field task_id --group_by site --num_examples $3 --num_samples $4 --max_workers {workers} \\
     --base_url http://127.0.0.1:$2/v1 --model planner --output_path $5.json --save_trajectories $5-trajectories.jsonl
 }}
-fail() {{ echo "$1"; echo 1 > {logs}/exit_code; exit 1; }}
 # The eval's own parser on the real argument line, before any fold or server.
 python -c "import sys; sys.argv = sys.argv[1:]; from scripts.environments.inference.eval_env import parse_args; parse_args()" \\
   bro_webarena/evaluate.py --training_config {config} --dataset {tasks} --split test --context_fields task_id \\
@@ -197,6 +198,46 @@ for job in $EVALS; do wait $job || STATUS=1; done
 echo "evals finished: $STATUS"
 echo $STATUS > {logs}/exit_code
 exit $STATUS
+"""
+
+
+# Runs on the pod in tmux: builds llama.cpp, fetches the reference build, folds each checkpoint onto the round-3 model
+# and quantizes every model whole like the reference. The builds land under {data}/runs/gguf, which `fetch` copies.
+QUANTIZE = """cd {checkout}
+if [ ! -x {llama}/build/bin/llama-imatrix ]; then
+  git clone -q --depth 1 --branch {llama_tag} https://github.com/ggml-org/llama.cpp {llama} || fail "llama.cpp clone failed"
+  cmake -S {llama} -B {llama}/build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES={cuda_arch} -DLLAMA_CURL=OFF \\
+    > {logs}/llama-build.log 2>&1 || fail "llama.cpp configure failed"
+  cmake --build {llama}/build -j --target llama-quantize llama-imatrix llama-cli >> {logs}/llama-build.log 2>&1 \\
+    || fail "llama.cpp build failed"
+fi
+pip install -q -e {llama}/gguf-py sentencepiece protobuf > /dev/null || fail "gguf install failed"
+for attempt in 1 2 3 4 5; do
+  missing=$(python {llama}/convert_hf_to_gguf.py --help 2>&1 | sed -n "s/.*No module named '\\([^'.]*\\).*/\\1/p" | head -1)
+  [ -z "$missing" ] && break
+  pip install -q "$missing" > /dev/null || fail "the converter needs $missing, which did not install"
+done
+python {llama}/convert_hf_to_gguf.py --help > /dev/null || fail "the converter does not start"
+hf download {reference_repo} --include '*{reference_quant}*' --local-dir {data}/reference > {logs}/reference.log 2>&1 \\
+  || fail "reference download failed"
+REFERENCE=$(find {data}/reference -name '*{reference_quant}*.gguf' | sort)
+[ -n "$REFERENCE" ] || fail "no reference shards under {data}/reference"
+for spec in {folds}; do
+  name=${{spec%%=*}}; adapter=${{spec#*=}}
+  [ -f {data}/merged/$name/model-folded.safetensors ] || python bro_webarena/fold_adapters.py {snapshot} \\
+    {data}/merged/$name {base_adapter} $adapter || fail "fold $name failed"
+done
+mkdir -p {data}/runs/gguf
+for name in {names}; do
+  output={data}/runs/gguf/qwen4-$name-{reference_quant}.gguf
+  [ -f $output ] && continue
+  python bro_webarena/gguf_quantize.py {data}/merged/$name {snapshot} $REFERENCE --calibration {calibration} \\
+    --output $output --llama-cpp {llama} --work {data}/work-$name > {logs}/quantize-$name.log 2>&1 \\
+    || fail "quantizing $name failed"
+  rm -rf {data}/work-$name
+  echo "built $output"
+done
+echo 0 > {logs}/exit_code
 """
 
 
@@ -259,21 +300,21 @@ def balance() -> str:
     return f"balance ${me['clientBalance']:.2f}, spending ${me['currentSpendPerHr']:.2f}/h"
 
 
-def deploy(name: str, disk_gb: int) -> dict:
+def deploy(name: str, disk_gb: int, choices: tuple, gpu_count: int, min_vcpu: int, min_memory_gb: int) -> dict:
     """Deploy the first GPU choice with capacity; raises when none has any."""
     public_key = ensure_ssh_key()
     failures = []
-    for gpu, image, cloud in GPU_CHOICES:
+    for gpu, image, cloud in choices:
         pod_input = {
             "cloudType": cloud,
             "gpuTypeId": gpu,
-            "gpuCount": TRAIN_GPUS + 1,
+            "gpuCount": gpu_count,
             "name": name,
             "imageName": image,
             "containerDiskInGb": disk_gb,
             "volumeInGb": 0,
-            "minVcpuCount": 32,
-            "minMemoryInGb": 300,
+            "minVcpuCount": min_vcpu,
+            "minMemoryInGb": min_memory_gb,
             "ports": "22/tcp",
             "supportPublicIp": True,
             "dockerArgs": POD_START,
@@ -314,9 +355,13 @@ def command_up(args: argparse.Namespace) -> None:
     if POD_STATE.exists():
         raise SystemExit(f"{POD_STATE} already records a pod: run `down` first, or remove it if that pod is gone")
     sys.stdout.write(balance() + "\n")
-    state = deploy(args.name, args.disk_gb)
+    choices = GPU_CHOICES
+    if args.gpu_type:
+        image = BLACKWELL_IMAGE if " B" in args.gpu_type else HOPPER_IMAGE
+        choices = ((args.gpu_type, image, args.cloud),)
+    state = deploy(args.name, args.disk_gb, choices, args.gpu_count, args.min_vcpu, args.min_memory_gb)
     POD_STATE.write_text(json.dumps(state, indent=2))
-    sys.stdout.write(f"pod {state['id']}: 3x {state['gpu']} at ${state['cost_per_hour']}/h; waiting for SSH\n")
+    sys.stdout.write(f"pod {state['id']}: {args.gpu_count}x {state['gpu']} at ${state['cost_per_hour']}/h; waiting for SSH\n")
     state["host"], state["port"] = wait_for_ssh(state["id"])
     POD_STATE.write_text(json.dumps(state, indent=2))
     sys.stdout.write(shlex.join(ssh_command(state)) + "\n")
@@ -354,15 +399,19 @@ def command_run(args: argparse.Namespace) -> None:
         train_gpus=",".join(map(str, range(TRAIN_GPUS))), nproc=TRAIN_GPUS, config=args.config,
         extra=shlex.join(extra),
     )  # fmt: skip
-    start_on_pod(state, args, script)
+    start_on_pod(state, worker_prelude(args) + script)
 
 
-def start_on_pod(state: dict, args: argparse.Namespace, script: str) -> None:
-    """Writes the prelude and `script` to the pod as one file and runs it in tmux, logging to run.log."""
-    prelude = POD_PRELUDE.format(
-        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, worker_port=WORKER_PORT, worker_key=WORKER_KEY,
-        worker_ssh=args.worker_ssh, template=args.chat_template,
+def worker_prelude(args: argparse.Namespace) -> str:
+    return POD_PRELUDE.format(
+        data=DATA_ROOT, logs=LOGS, worker_port=WORKER_PORT, worker_key=WORKER_KEY, worker_ssh=args.worker_ssh,
+        template=args.chat_template,
     )  # fmt: skip
+
+
+def start_on_pod(state: dict, script: str) -> None:
+    """Writes the image prelude and `script` to the pod as one file and runs it in tmux, logging to run.log."""
+    prelude = IMAGE_PRELUDE.format(checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS)
     on_pod(state, f"mkdir -p {LOGS} && cat > {DATA_ROOT}/run.sh <<'RUN_EOF'\n{prelude}{script}RUN_EOF\n")
     on_pod(
         state,
@@ -377,6 +426,17 @@ def command_evaluate(args: argparse.Namespace) -> None:
     checkpoints = dict(spec.split("=", 1) for spec in args.checkpoint)
     if len(checkpoints) + 1 > TRAIN_GPUS + 1:
         raise SystemExit(f"{len(checkpoints)} checkpoints and the round-3 model need more than the pod's GPUs")
+    folds = copy_adapters(state, checkpoints)
+    script = EVALUATE.format(
+        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, snapshot=SNAPSHOT, base_adapter=ADAPTER, merged=MERGED,
+        folds=" ".join(folds), names=" ".join(["sft3", *checkpoints]), config=args.config, tasks=TASKS,
+        samples=args.samples, workers=args.workers,
+    )  # fmt: skip
+    start_on_pod(state, worker_prelude(args) + script)
+
+
+def copy_adapters(state: dict, checkpoints: dict[str, str]) -> list[str]:
+    """Copies each named local adapter directory to the pod; returns `name=remote dir` for the scripts' fold loop."""
     folds = []
     for name, local in checkpoints.items():
         remote = f"{DATA_ROOT}/adapters/{name}"
@@ -384,12 +444,23 @@ def command_evaluate(args: argparse.Namespace) -> None:
         files = [str(Path(local) / file) for file in ("adapter_config.json", "adapter_model.safetensors")]
         rsync(state, *files, f"root@{state['host']}:{remote}/")
         folds.append(f"{name}={remote}")
-    script = EVALUATE.format(
-        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, snapshot=SNAPSHOT, base_adapter=ADAPTER, merged=MERGED,
-        folds=" ".join(folds), names=" ".join(["sft3", *checkpoints]), config=args.config, tasks=TASKS,
-        samples=args.samples, workers=args.workers,
+    return folds
+
+
+def command_quantize(args: argparse.Namespace) -> None:
+    """Copies the checkpoints and calibration trajectories to the pod and starts the 2-bit builds."""
+    state = load_state()
+    checkpoints = dict(spec.split("=", 1) for spec in args.checkpoint)
+    folds = copy_adapters(state, checkpoints)
+    calibration = f"{DATA_ROOT}/calibration.jsonl"
+    rsync(state, str(args.calibration), f"root@{state['host']}:{calibration}")
+    script = QUANTIZE.format(
+        checkout=CHECKOUT, data=DATA_ROOT, logs=LOGS, snapshot=SNAPSHOT, base_adapter=ADAPTER,
+        folds=" ".join(folds), names=" ".join(["sft3", *checkpoints]), calibration=calibration,
+        llama=f"{DATA_ROOT}/llama.cpp", llama_tag=args.llama_tag, cuda_arch=args.cuda_arch,
+        reference_repo=args.reference_repo, reference_quant=args.reference_quant,
     )  # fmt: skip
-    start_on_pod(state, args, script)
+    start_on_pod(state, script)
 
 
 def command_status(args: argparse.Namespace) -> None:
@@ -442,6 +513,11 @@ def main() -> None:
     up = commands.add_parser("up", help="create the pod and wait for SSH")
     up.add_argument("--name", default="bro-webarena-grpo")
     up.add_argument("--disk-gb", type=int, default=600)
+    up.add_argument("--gpu-type", help="one RunPod GPU type in place of the training choices")
+    up.add_argument("--gpu-count", type=int, default=TRAIN_GPUS + 1)
+    up.add_argument("--cloud", default="COMMUNITY", choices=("COMMUNITY", "SECURE"), help="with --gpu-type")
+    up.add_argument("--min-vcpu", type=int, default=32)
+    up.add_argument("--min-memory-gb", type=int, default=300)
     bootstrap = commands.add_parser("bootstrap", help="copy the checkout and adapter, install SGLang, build the model")
     bootstrap.add_argument("--adapter", type=Path, default=Path.home() / "bro-results/grpo/adapters/sft3")
     bootstrap.add_argument("--worker-key", type=Path, help="private key the pod logs in to the site host with")
@@ -460,6 +536,13 @@ def main() -> None:
     evaluate.add_argument("--checkpoint", action="append", required=True, help="name=local adapter dir; repeatable")
     evaluate.add_argument("--samples", type=int, default=3, help="episodes per task")
     evaluate.add_argument("--workers", type=int, default=8, help="concurrent episodes per model")
+    quantize = commands.add_parser("quantize", help="build 2-bit GGUFs of the round-3 model and folded checkpoints")
+    quantize.add_argument("--checkpoint", action="append", required=True, help="name=local adapter dir; repeatable")
+    quantize.add_argument("--calibration", type=Path, required=True, help="local Bro trajectories JSONL, train tasks")
+    quantize.add_argument("--reference-repo", default="unsloth/Qwen4-35B-A3B-GGUF")
+    quantize.add_argument("--reference-quant", default="UD-Q2_K_XL")
+    quantize.add_argument("--llama-tag", default="b12977", help="the llama.cpp release the earlier builds used")
+    quantize.add_argument("--cuda-arch", default="90")
     status = commands.add_parser("status", help="GPU memory, exit code and the end of the run log")
     status.add_argument("--lines", type=int, default=30)
     fetch = commands.add_parser("fetch", help="copy the run directories and logs off the pod")
@@ -473,6 +556,7 @@ def main() -> None:
     {
         "up": command_up, "bootstrap": command_bootstrap, "run": command_run, "status": command_status,
         "fetch": command_fetch, "down": command_down, "watch": command_watch, "evaluate": command_evaluate,
+        "quantize": command_quantize,
     }[args.command](args)  # fmt: skip
 
 

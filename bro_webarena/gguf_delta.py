@@ -43,6 +43,24 @@ def changed_tensors(names: list[str], num_layers: int) -> dict[str, str]:
     }
 
 
+def convert_to_bf16(merged: Path, release: Path, layout: Path, output: Path, llama_cpp: Path) -> dict:
+    """Convert a merged checkpoint to a bf16 GGUF at `output`; return the release-layout config it converted with.
+
+    llama.cpp converts the release's layout: its model type names, and its stock tokenizer in a subdirectory, which
+    `layout` assembles from links into `merged` and `release`.
+    """
+    layout.mkdir()
+    for path in merged.iterdir():
+        if path.suffix == ".safetensors" or path.name == "model.safetensors.index.json":
+            (layout / path.name).symlink_to(path.resolve())
+    config = to_release(json.loads((merged / "config.json").read_text()))
+    (layout / "config.json").write_text(json.dumps(config))
+    (layout / COMPAT_TOKENIZER_DIR).symlink_to((release / COMPAT_TOKENIZER_DIR).resolve())
+    convert = [str(llama_cpp / "convert_hf_to_gguf.py"), str(layout), "--outtype", "bf16", "--outfile", str(output)]
+    subprocess.run(["python", *convert], check=True)
+    return config
+
+
 def build_delta(merged: Path, release: Path, output: Path, llama_cpp: Path) -> None:
     """Convert `merged`, quantize its changed tensors and write them to `output`.
 
@@ -50,18 +68,8 @@ def build_delta(merged: Path, release: Path, output: Path, llama_cpp: Path) -> N
     """
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        # llama.cpp converts the release's layout: its model type names, and its stock tokenizer in a subdirectory.
-        layout = work / "checkpoint"
-        layout.mkdir()
-        for path in merged.iterdir():
-            if path.suffix == ".safetensors" or path.name == "model.safetensors.index.json":
-                (layout / path.name).symlink_to(path.resolve())
-        config = to_release(json.loads((merged / "config.json").read_text()))
-        (layout / "config.json").write_text(json.dumps(config))
-        (layout / COMPAT_TOKENIZER_DIR).symlink_to((release / COMPAT_TOKENIZER_DIR).resolve())
         full, quantized, types = work / "bf16.gguf", work / "quantized.gguf", work / "types.txt"
-        convert = [str(llama_cpp / "convert_hf_to_gguf.py"), str(layout), "--outtype", "bf16", "--outfile", str(full)]
-        subprocess.run(["python", *convert], check=True)
+        config = convert_to_bf16(merged, release, work / "checkpoint", full, llama_cpp)
         names = [tensor.name for tensor in gguf.GGUFReader(full).tensors]
         changed = changed_tensors(names, config["text_config"]["num_hidden_layers"])
         types.write_text("".join(f"{name}={kind}\n" for name, kind in changed.items()))
