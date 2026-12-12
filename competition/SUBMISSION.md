@@ -27,13 +27,10 @@ Task success in percent of episodes solved, on held-out tasks that share no inte
 ## How to reproduce
 
 ```bash
-python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml \
-    --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site \
-    --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner \
-    --output_path /data/runs/evals/step20.json --save_trajectories /data/runs/evals/step20-trajectories.jsonl
+python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20
 ```
 
-It scores a model already served at `--base_url`, and needs the WebArena sites and Bro's worker on a host of their own (`bro_webarena/site_host.py`). `bro_webarena/runpod_grpo.py evaluate` runs the whole eval on a pod. Training ran on 3 B200: two train, one serves SGLang.
+It scores the submitted model on the 146 held-out tasks: three greedy passes, the sites re-created from their images before each. With no `--adapter` it scores the base model the same way. It needs one GPU node with Docker and about 400 GB under `--work`: it starts the three WebArena-Verified sites and Bro's worker, folds the adapters from [blueplus/bro-webarena-qwen4-adapters](https://huggingface.co/blueplus/bro-webarena-qwen4-adapters) into the release in the Halo image, and serves the model with Halo's SGLang image. `bro_webarena/eval_table.py` rebuilds every number in the manifest from the stored episodes. Training ran on 3 B200: two train, one serves SGLang (`finetune.command`).
 
 ## What it builds on
 

@@ -54,9 +54,9 @@ base_commit: "f08583f65e4bb927f0f3d61d6d16daaa01ef7824"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner --output_path /data/runs/evals/step20.json --save_trajectories /data/runs/evals/step20-trajectories.jsonl"       # ONE command that reproduces your result
-  config: "bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml"        # path of the configuration it uses, if any
-  gpus: 3           # GPUs it needs, 1 to 8, on one node
+  command: "python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20"       # ONE command that reproduces your result
+  config: ""        # path of the configuration it uses, if any
+  gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "B200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
@@ -116,8 +116,8 @@ finetune:
   dataset: "https://huggingface.co/datasets/blueplus/bro-webarena-tasks"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "bro_webarena/task_split.py (task split), bro_webarena/sft_rows.py (SFT rows from solved episodes), bro_webarena/drive.py (episode collection)"      # path of the code that generated it
   generated_with: ["Modal: Qwen/Qwen4-35B-A3B and its own SFT rounds (solved rollouts on the training tasks, for the SFT rows)"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "python bro_webarena/evaluate.py --training_config bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml --dataset /data/tasks --split test --context_fields task_id --id_field task_id --group_by site --num_examples 0 --num_samples 3 --max_workers 8 --base_url http://127.0.0.1:30000/v1 --model planner --output_path /data/runs/evals/step20.json"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: "bro_webarena/data/read_only/test.jsonl"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  eval_command: "python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20 (with no --adapter it scores the base model, Qwen/Qwen4-35B-A3B)"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "bro_webarena/data/test.jsonl: the 146 held-out tasks, also the test split of https://huggingface.co/datasets/blueplus/bro-webarena-tasks; WebArena-Verified's evaluators score them"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
