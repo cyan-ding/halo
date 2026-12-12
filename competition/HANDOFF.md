@@ -110,6 +110,22 @@ A second run on Dec 9 trained the first tokens of the `done` line, masked only i
 
 The advice written before that run: train the first tokens of the `done` line and mask only its data, score the teacher with the adapter off so it stays the round-three model, and lower the learning rate. The first smoke run of this trainer hung for an hour on its first step, until the NCCL watchdog fired, because rows with no trained token skipped their gradient collectives on one rank; the weight-0 GRPO loss is the fix. Put a stall check on any wait for a run.
 
+### 5. GRPO with self-distillation on failed rollouts, RunPod (done: 50 steps from round three, no clear gain)
+
+One run on Dec 11 on 3x B200 (secure cloud, $26.97/h; two train, one serves), with the Lambda site host from `bro_webarena/lambda_host.py`, as `LAMBDA_PLAN.md` lays out: config `bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml`, launched by `bro_webarena/runpod_grpo.py run ... --opd-hints /checkout/bro_webarena/data/read_only/route_hints.jsonl --opd-beta 0.1`. LoRA r16 on attention, GatedDeltaNet and every routed expert; Muon; 64 episodes a step on the 125-task read-only pool; distillation only on failed rollouts, against the frozen round-three model with route hints. 50 steps took about 6 hours, at 6 to 9 minutes a step. No crash, stall or routing-replay flip.
+
+The training solve rate rose from 18.4% (steps 1 to 10) to 30.2% (steps 21 to 32) and stayed there (28.0%, steps 33 to 47). The in-run eval on the 75 read-only held-out tasks, one pass each, read 41.0%, 43.6%, 42.6%, 36.0% and 47.0% at steps 10 to 50.
+
+A separate eval after the run (`runpod_grpo.py evaluate`, Dec 12) scored the round-three model and the folded step-20 and step-50 checkpoints at once, on the same 75 tasks, 3 episodes each, with the run's sampling:
+
+| Model | Solved, all 225 episodes | success@3 |
+|---|---|---|
+| SFT round 3 | 36.0% | 49.3% |
+| GRPO+distillation, step 20 | 40.4% | 53.3% |
+| GRPO+distillation, step 50 | 39.1% | 52.0% |
+
+Paired by task, step 20 is +4.4 points over round three (95% bootstrap interval −0.9 to +9.8; 15 tasks better, 9 worse) and step 50 +3.1 (−4.0 to +9.8). Neither gain is outside the noise. The report's `success@1` counts only the first of the 3 episodes (42.7%, 38.7%, 37.3%) and should not be quoted. The in-run step-50 reading of 47% was one pass and is not borne out here. Results and trajectories are in `~/bro-results/runpod-eval/fetch/runs/evals/`; the run's checkpoints, `trainer_state.json` and per-step rollout parquet are in `~/bro-results/runpod/fetch/`. The run cost about $185 and the eval about $20 (the RunPod balance fell $17.59, plus the site host), plus about $22 for a first eval attempt that failed on a wrong flag.
+
 ### 4. Held-out eval of the 2-bit builds (builds ready, eval not started)
 
 Every trained model now has a 2-bit build: SFT rounds 1, 2 and 3 (`sft1`, `sft2`, `sft3`), GRPO from round 3 at step 80 (`grpo-sft3`) and the second distillation run at step 5 (`opd2-sft3`). Each is Unsloth's `UD-Q2_K_XL` with the 130 tensors training changed put back in at Q8_0 (attention and SSM projections) or Q5_K (`attn_qkv_gate`); all 130 sit in Unsloth's shard 1, so shard 2 is Unsloth's unchanged.
