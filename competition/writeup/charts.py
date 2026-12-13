@@ -93,38 +93,34 @@ ax2.set_title("Protocol A: read-only vs. mutating (greedy)", loc="left", color=I
 fig.text(0.01, 0.01, "Bars: mean of 3 passes. Dots: each pass. RL trained on read-only tasks only.", color=MUTED, fontsize=8.5)
 fig.tight_layout(rect=(0, 0.04, 1, 1)); fig.savefig(f"{OUT}/read-only-split.png"); plt.close(fig)
 
-fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.0, 4.0), dpi=200,
-                               gridspec_kw={"width_ratios": [1.35, 1.0]})
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.2, 3.8), dpi=200)
 bench = [
-    ("WebVoyager\n(full 535)", 45.2, 69.9),
-    ("WebVoyager\n(150 slice)", 46.7, 78.0),
-    ("WebVoyager\n(held-out 385)", 44.7, 66.8),
-    ("Online-Mind2Web\n(300)", 22.7, 33.3),
+    ("Emergence WebVoyager\n(535 tasks)", 45.2, 69.9),
+    ("Online-Mind2Web\n(300 tasks)", 22.7, 33.3),
 ]
-w = 0.36
+w = 0.34
 for i, (label, old_v, new_v) in enumerate(bench):
     ax1.bar(i - w / 2, old_v, width=w * 0.92, color=GRAY, label="Qwen3.6-35B-A3B (2-bit)" if i == 0 else None, zorder=2)
     ax1.bar(i + w / 2, new_v, width=w * 0.92, color=BLUE, label="Qwen4-35B-A3B step 20 (2-bit)" if i == 0 else None, zorder=2)
-    ax1.text(i - w / 2, old_v + 1.5, f"{old_v:.1f}%", ha="center", color=MUTED, fontsize=8.5)
-    ax1.text(i + w / 2, new_v + 1.5, f"{new_v:.1f}%", ha="center", color=INK, fontsize=8.8, fontweight="bold")
-ax1.set_xticks(range(len(bench)), [b[0] for b in bench], fontsize=8.8)
-ax1.set_ylim(0, 104); ax1.set_ylabel("tasks solved (%)")
+    ax1.text(i - w / 2, old_v + 1.6, f"{old_v:.1f}%", ha="center", color=MUTED, fontsize=9)
+    ax1.text(i + w / 2, new_v + 1.6, f"{new_v:.1f}%", ha="center", color=INK, fontsize=9.2, fontweight="bold")
+ax1.set_xticks(range(len(bench)), [b[0] for b in bench], fontsize=9.2)
+ax1.set_xlim(-0.55, 1.55); ax1.set_ylim(0, 92); ax1.set_ylabel("tasks solved (%)")
 ax1.yaxis.grid(True, color="#e6e6e6", zorder=0); ax1.tick_params(axis="x", length=0)
-ax1.legend(frameon=False, fontsize=8.5, loc="upper right")
+ax1.legend(frameon=False, fontsize=8.8, loc="upper right")
 ax1.set_title("Live-web pass rate (out-of-distribution)", loc="left", color=INK, fontsize=11)
 
 speed = [
-    ("WebVoyager\n(full 535)", 45.6, 24.1),
-    ("WebVoyager\n(150 slice)", 43.7, 20.7),
-    ("Online-Mind2Web\n(300)", 54.3, 45.4),
+    ("Emergence WebVoyager\n(535 tasks)", 45.6, 24.1),
+    ("Online-Mind2Web\n(300 tasks)", 54.3, 45.4),
 ]
 for i, (label, old_t, new_t) in enumerate(speed):
     ax2.bar(i - w / 2, old_t, width=w * 0.92, color=GRAY, zorder=2)
     ax2.bar(i + w / 2, new_t, width=w * 0.92, color=BLUE, zorder=2)
-    ax2.text(i - w / 2, old_t + 1.2, f"{old_t:.1f}s", ha="center", color=MUTED, fontsize=8.5)
-    ax2.text(i + w / 2, new_t + 1.2, f"{new_t:.1f}s", ha="center", color=INK, fontsize=8.8, fontweight="bold")
-ax2.set_xticks(range(len(speed)), [s[0] for s in speed], fontsize=8.8)
-ax2.set_ylim(0, 68); ax2.set_ylabel("median time per task (s)")
+    ax2.text(i - w / 2, old_t + 1.3, f"{old_t:.1f}s", ha="center", color=MUTED, fontsize=9)
+    ax2.text(i + w / 2, new_t + 1.3, f"{new_t:.1f}s", ha="center", color=INK, fontsize=9.2, fontweight="bold")
+ax2.set_xticks(range(len(speed)), [s[0] for s in speed], fontsize=9.2)
+ax2.set_xlim(-0.55, 1.55); ax2.set_ylim(0, 68); ax2.set_ylabel("median time per task (s)")
 ax2.yaxis.grid(True, color="#e6e6e6", zorder=0); ax2.tick_params(axis="x", length=0)
 ax2.set_title("Median time per task (lower is faster)", loc="left", color=INK, fontsize=11)
 
