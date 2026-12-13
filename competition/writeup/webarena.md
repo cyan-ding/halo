@@ -98,7 +98,19 @@ We learned those three rules the hard way. An earlier reward-free distillation r
 
 Bro rebuilds its full observation prompt every turn (`rewrites_history_in_view = True`), which turns every turn into an independent prompt-reply row. That lets us plug straight into Halo's chunked log-prob scorer and SDPG loss with zero edits under `halo/`.
 
-For local deployment on a Mac inside a 12 GB memory cap, `bro_webarena/gguf_delta.py` and `gguf_splice.py` quantize only the tensors changed by SFT into an approximately 1.08 GB delta and splice it into Unsloth's `UD-Q2_K_XL` build in about 25 seconds. The spliced round-2 2-bit build runs under Splash at 1.32 s per planner call, compared to 2.16 s for the base 2-bit build. Held-out pass rate at 2-bit has not been measured yet.
+For local deployment on a Mac inside a 12 GB memory cap, `bro_webarena/gguf_delta.py` and `gguf_splice.py` quantize only the tensors changed by SFT into an approximately 1.08 GB delta and splice it into Unsloth's `UD-Q2_K_XL` build in about 25 seconds. For step 20, where routed experts also changed, `bro_webarena/gguf_quantize.py` quantizes the folded checkpoint whole with an importance matrix into `qwen4-step20-UD-Q2_K_XL.gguf` (27.68 GB). The spliced round-2 2-bit build runs under Splash at 1.32 s per planner call, compared to 2.16 s for the base 2-bit build. Held-out WebArena pass rate at 2-bit has not been measured yet.
+
+## Local 2-Bit Live-Web Generalization
+
+To check whether the 2-bit step-20 build (`qwen4-step20-UD-Q2_K_XL.gguf`) transfers outside the three self-hosted WebArena sites, we ran it locally on both live-web benchmarks from [Bro](https://github.com/cyan-ding/bro) — [Emergence WebVoyager](https://github.com/EmergenceAI/EmergenceWebVoyager) (535 tasks across 15 public sites) and [Online-Mind2Web](https://github.com/OSU-NLP-Group/Online-Mind2Web) (300 tasks across 145 public domains) — which share zero domains and zero tasks with the WebArena training set. Both ran text-only in headless Chrome on an Apple M4 Max (36 GB) served by Splash under a 12 GB memory cap, with a 25-step and 240 s cap per task.
+
+![Out-of-distribution live-web pass rate and median time per task](live-web.png)
+*Local 2-bit comparison against Bro's published `Qwen3.6-35B-A3B` 2-bit baseline: Emergence WebVoyager rises from 45.2% to 69.9% (374 / 535; median 45.6 s to 24.1 s, solved median 22.2 s), and Online-Mind2Web rises from 22.7% to 33.3% (100 / 300; median 54.3 s to 45.4 s, solved median 22.9 s).*
+
+On Online-Mind2Web (scored with the official WebJudge on `openai/gpt-6-luna`, matching Bro's README), step 20 passed **47 / 80** easy (58.8%), **43 / 141** medium (30.5%), and **10 / 79** hard (12.7%), compared to 35 / 29 / 4 for `Qwen3.6-35B-A3B`. Two caveats apply to the comparison: `Qwen4-35B-A3B` base at 2-bit was not run on these live-web sets (so the gap over `Qwen3.6` combines the base model upgrade and post-training), and Emergence WebVoyager was judged by `openrouter/google/gemini-3-flash-preview` because `google/gemini-2.5-flash` is no longer served on OpenRouter.
+
+![Side-by-side on Online-Mind2Web hard IRA calculator task: step 20 passes in 23.5 s (8 steps), Qwen3.6 fails after 153.3 s (25 steps)](demo-ira.gif)
+*Same laptop, same Bro harness, 4x speed (timers show real seconds). An out-of-distribution Online-Mind2Web hard task: fill six parameters into a Traditional vs. Roth IRA calculator and render the comparison chart. Left (`Qwen4-35B-A3B` step 20, 2-bit) finishes in 23.5 s and 8 steps; right (`Qwen3.6-35B-A3B`, 2-bit) gets stuck on an eligibility form and hits the 25-step cap after 153.3 s. [Full video](demo-ira.mp4).*
 
 ## What Didn't Work
 
