@@ -79,7 +79,7 @@ Inspecting all 1,594 failed episodes from our earlier 80-step GRPO run revealed 
 We updated `BroWebArenaEnvironment` to penalize both directly:
 
 - **Solved:** `1.0 - 0.01 × steps`. The step penalty applies only to solved episodes, so giving up early never helps.
-- **Wrong** `done`**:** `-0.1`, strictly worse than timing out at `0`.
+- **Wrong `done`:** `-0.1`, strictly worse than timing out at `0`.
 - **Looping:** `-0.02` per repeat of any action past its 3rd occurrence, capped at `-0.2`.
 
 ### 6. Route-Hinted Self-Distillation on Failed Rollouts (`opd_trainer.py`)
@@ -90,7 +90,7 @@ To get dense signal on failures, we subclassed Halo's environmental GRPO trainer
 
 - **Frozen teacher:** we run the teacher pass with `unwrapped.disable_adapter()`, which switches off both attention and grouped expert adapters so the teacher stays pinned to the SFT round-3 model.
 - **Route-only hints:** each failed turn is re-scored by the teacher with a short per-task hint spliced right before `<|im_end|>`. The hint describes how to navigate to the right page and never gives away the final answer.
-- **Partial** `done` **masking:** on tasks where a hint could still cue the ending, we mask the distillation loss on the data after `done OPERATION` while keeping the `done OPERATION` tokens themselves in the loss.
+- **Partial `done` masking:** on tasks where a hint could still cue the ending, we mask the distillation loss on the data after `done OPERATION` while keeping the `done OPERATION` tokens themselves in the loss.
 
 We learned those three rules the hard way. An earlier reward-free distillation run gave the teacher the reference answer, masked the entire `done` line, and used the live policy as its own teacher. Because stopping early left the loss completely, the model collapsed by step 13. Mean episode length dropped from 11.7 to 1.2 steps, solve rate fell from 39% to 1%, and the model hallucinated `done retrieve ["Sarah Miller"]` on the opening dashboard. Pinning the teacher to the frozen SFT model, stripping answers from the hints, and keeping GRPO as the main loss prevented any collapse across all 50 steps.
 
@@ -164,7 +164,7 @@ Every episode behind the tables is archived in `competition/results/held_out.csv
 
 ## Links
 
-- [Code (](https://github.com/cyan-ding/halo/tree/work/bro_webarena)`halo` [fork, branch](https://github.com/cyan-ding/halo/tree/work/bro_webarena) `work`[)](https://github.com/cyan-ding/halo/tree/work/bro_webarena)
+- [Code (`halo` fork, branch `work`)](https://github.com/cyan-ding/halo/tree/work/bro_webarena)
 - [LoRA adapters](https://huggingface.co/blueplus/bro-webarena-qwen4-adapters)
 - [2-bit GGUF builds](https://huggingface.co/blueplus/bro-webarena-qwen4-gguf)
 - [Tasks and training data](https://huggingface.co/datasets/blueplus/bro-webarena-tasks)
