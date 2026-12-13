@@ -1,87 +1,159 @@
----
-title: Teaching a Local Model to Use WebArena
-date: 2026-12-12
-summary: Post-training Qwen4-35B-A3B as Bro's planner, on self-hosted WebArena sites.
----
+# Teaching a Local 35B MoE to Browse WebArena
 
-**Halo Competition (White Circle), fine-tuning track; Dec 2026**
+Team lead: @cyan-ding  
+Track: Halo Competition (`ft-hf`, partner track: `modal`), December 2026
 
-Cyan Ding. Platforms used: Modal, RunPod, Lambda.
+I post-trained `Qwen/Qwen4-35B-A3B` with [Halo](https://github.com/whitecircle/halo) to be the planner behind [Bro](https://github.com/cyan-ding/bro), a local browser agent that reads compact page snapshots and outputs one-line actions like `click 12`. On 146 held-out [WebArena-Verified](https://github.com/ServiceNow/webarena-verified) tasks across three self-hosted sites, pass rate rises from 22.8% to 36.5%. That is +13.7 points over the base model, with a 95% bootstrap interval of +8.2 to +19.2.
 
-Post-training the model behind [Bro](https://github.com/cyan-ding/bro), my local browser agent, with [Halo](https://github.com/whitecircle/halo). It goes from 22.8% to 36.5% on held-out WebArena tasks.
+![Held-out pass rate across models on 146 WebArena tasks](held-out.png)
+*Mean of 3 greedy passes on 146 held-out tasks, with sites reset before each pass. Dots show individual passes.*
 
-<figure>
-<img src="/webarena/held-out.png" alt="Bar chart of held-out pass rates: base 22.8%, RL from base 21.2%, SFT rounds 1 to 3 at 30.6%, 36.1% and 36.3%, and SFT round 3 plus RL at 36.5%." />
-<figcaption>Pass rate on 146 held-out WebArena tasks, 3 greedy passes each, sites reset before every pass. Almost all of the gain comes from SFT.</figcaption>
-</figure>
+Self-play SFT did almost all of the heavy lifting. Online RL on top of SFT stayed inside the eval noise on greedy decoding, though it gave us a real testbed for a handful of MoE RL tricks: Dr. GRPO, constant-expert routing replay, grouped expert LoRA with Muon, and route-hinted self-distillation on failed rollouts. This writeup covers both the results and the RL machinery we built on top of Halo with zero changes to `halo/`.
 
----
+## Setup and Results
 
-## Context
+WebArena-Verified provides real Dockerized websites (a store, its Magento admin panel, and a Reddit clone) and deterministic evaluators that check the final answer and browser network trace, with no LLM judge. We took all 473 single-site tasks across those three sites and split them by intent template so no test template appears in training: 327 for training and 146 held out.
 
-- Bro is a fast browser agent: the model reads a compact page and answers with one-line actions like `click 12`. It runs a 3B-active MoE locally.
-- The model was never trained for this. It often wraps its actions in prose, or in a tool call Bro can't run.
-- [WebArena-Verified](https://github.com/ServiceNow/webarena-verified) gives real websites (a shop, its admin panel, a Reddit clone) that run in Docker, and a checker for every task. So the reward is a real pass or fail, with no LLM judge.
-- Task: make Qwen4-35B-A3B a better Bro planner on these sites, measured on tasks it never trained on.*
+We measured under two protocols:
 
-**473 tasks from three sites, split so that tasks built from the same template stay on one side: 327 for training, 146 held out.*
+- **Protocol A (headline):** all 146 held-out tasks, 3 greedy passes at temperature 0, 25-step cap, 400 tokens per turn, sites reset from fresh images before every pass, bf16 served by SGLang.
+- **Protocol B (sampled read-only):** the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0, `top_p` 1.0, thinking off.
 
----
+| Model | Protocol A (146 tasks, greedy) | Per pass | Protocol B (75 read-only, sampled) |
+|---|---:|---|---:|
+| Base `Qwen4-35B-A3B` | 22.8% | 32 / 31 / 37 | 21.8% |
+| GRPO from base (60 steps) | 21.2% | 34 / 28 / 31 | — |
+| SFT round 1 (926 rows) | 30.6% | 45 / 43 / 46 | — |
+| SFT round 2 (2,508 rows) | 36.1% | 52 / 55 / 51 | — |
+| SFT round 3 (3,528 rows) | 36.3% | 52 / 53 / 54 | 36.0% |
+| GRPO from SFT 3 (80 steps, no distillation) | 36.8% | 56 / 53 / 52 | — |
+| **SFT 3 + GRPO + self-distillation, step 20 (submitted)** | **36.5%** | 53 / 56 / 51 | **40.4%** |
+| SFT 3 + GRPO + self-distillation, step 50 | — | — | 39.1% |
 
-## Results
+Paired by task under Protocol A, the submitted model beats the base model by +13.7 points: 41 tasks improved and 9 regressed. Against SFT round 3, step 20 is +0.2 points under Protocol A (95% interval −3.2 to +3.4) and +4.4 points under Protocol B (95% interval −0.9 to +10.2). Both sit inside run-to-run variance.
 
-Each model ran the 146 held-out tasks three times, greedy, with the sites re-created from their images before each pass.
+![Protocol B sampled read-only results and Protocol A read-only vs. mutating breakdown](read-only-split.png)
+*Left: Protocol B (75 read-only tasks, sampled at T=1.0), matching RL's task type and decoding. Right: Protocol A split by task type — RL trained on read-only tasks only, so the 71 mutating tasks act as a generalization and regression check (read-only 38.2% → 40.4%, mutating 34.3% → 32.4% from SFT round 3 to step 20).*
 
-| | solved | per pass |
-|---|---|---|
-| Base Qwen4-35B-A3B | 22.8% | 32 / 31 / 37 |
-| RL from base, 60 steps | 21.2% | 34 / 28 / 31 |
-| SFT round 1 | 30.6% | 45 / 43 / 46 |
-| SFT round 2 | 36.1% | 52 / 55 / 51 |
-| SFT round 3 | 36.3% | 52 / 53 / 54 |
-| **SFT round 3 + RL, step 20 (submitted)** | **36.5%** | 53 / 56 / 51 |
+## Self-Play SFT
 
-- Paired by task, the submitted model is +13.7 points over base (95% interval +8.2 to +19.2): 41 tasks got better, 9 got worse.
-- RL on top of SFT added +0.2 points (interval −3.2 to +3.4), which is noise.
-- On the 75 held-out tasks that don't change the site, sampled at temperature 1, RL looks a bit better: base 21.8%, SFT round 3 36.0%, step 20 40.4%. The +4.4 over SFT is still inside the noise (−0.9 to +10.2).
+Base `Qwen4-35B-A3B` was not trained for Bro's action syntax; it wraps actions in prose or emits broken tool calls. Before touching RL, we ran three rounds of rejection-sampled SFT:
 
----
+1. Roll out the current model on the 327 training tasks.
+2. Keep the shortest solved episodes.
+3. Strip prose and malformed calls so the model trains only on the clean action lines Bro actually executed.
 
-## How I did it
+Three rounds grew the dataset from 926 to 2,508 to 3,528 rows. Held-out accuracy climbed from 22.8% to 30.6%, then 36.1%, and plateaued at 36.3%.
 
-**SFT on its own wins.** Each round, the current model plays every training task a few times. I keep the shortest solved episodes and train on just the action lines Bro actually ran, dropping prose and broken calls. Three rounds took 926, then 2,508, then 3,528 rows. LoRA, trained with Halo on Modal B200s.
+## The RL Stack and Tricks
 
-**RL from the SFT model.** Online GRPO in Halo, 8 episodes per task and 64 per step, on the 125 training tasks that don't change the site (eight copies of a task that edits the shop would step on each other). LoRA on attention, the linear-attention layers and all 256 experts, with the Muon optimizer. The reward charges wrong answers and loops. 50 steps on 3 B200s on RunPod took about 6 hours.
+Starting from the merged SFT round-3 checkpoint, we ran 50 steps of online environmental GRPO on 3× B200: 2 GPUs training with FSDP2 and 1 GPU serving SGLang, running 64 episodes per step across 8 tasks with 8 rollouts each. We restricted RL to a 125-task pool of read-only tasks because 8 concurrent rollouts on a mutating shopping task would overwrite each other's state.
 
-**Self-distillation on failures.** When every episode of a task fails, GRPO gets no gradient from it. So on failed episodes the model also learns from a frozen copy of the SFT model that is shown a hint about where the right page is. Hints are strong: a hint with the correct ending lifts the SFT model from 69 to 150 of 166 training tasks. That hint contains the answer, so the run used one that only names the route.
+![Solve rate during 50 steps of RL from SFT round 3](rl-curve.png)
+*Training solve rate (5-step rolling mean over noisy per-step task draws) and single-pass in-run evals every 10 steps on the 75 read-only held-out tasks.*
 
-<figure>
-<img src="/webarena/rl-curve.png" alt="Line chart of solve rate over 50 RL steps: training tasks noisy between 15% and 40%, held-out evals between 36% and 47%." />
-<figcaption>Solve rate during RL. The training line moves a lot step to step because each step draws different tasks. The held-out line is one sampled pass every 10 steps.</figcaption>
-</figure>
+Seven RL and MoE tricks went into making this run stable and fast without touching Halo's core code.
 
-**Plumbing.** The sites and Bro's worker run on a separate Lambda machine, reached over SSH tunnels. The policy model is served by SGLang next to the trainer, and Halo pushes new weights into it every step. Expert routing is replayed between the scoring pass and the update pass so the two agree on which experts ran.
+### 1. Dr. GRPO (`loss_type: dr_grpo`)
 
-**2-bit builds.** For running it on a Mac, the merged models are quantized to 2-bit GGUFs (27.7 GB) using Unsloth's per-tensor recipe. Their pass rate is not measured yet.
+Standard GRPO divides loss by each trajectory's token length, which shrinks the per-token penalty on long, wandering failures relative to short ones. `dr_grpo` normalizes by a constant instead, so a 25-step failure carries full per-token weight.
 
----
+### 2. Constant Experts via Routing Replay (`routing_replay: recompute`)
 
-## What failed or wasn't tried
+In a 256-expert MoE, bf16 rounding alone flips expert routing between the no-grad scoring pass and the gradient update pass on identical weights. Those routing flips inject gradient noise directly into the policy update. Setting `routing_replay: recompute` records which experts fired in the no-grad pass and replays that exact expert selection during the update pass, keeping the active experts constant across both. During our teacher pass, we pause replay with `self._routing_replay_paused()` so the frozen teacher routes its own tokens.
 
-- RL straight from the base model made it worse (22.8% → 21.2%). The base model never solved 98 of 166 training tasks in 8 tries, so most groups carried no signal.
-- RL from SFT, with or without self-distillation, never beat SFT under greedy decoding. 80 steps without distillation got 36.8%; 20 steps with it got 36.5%.
-- Earlier distillation runs used the hint with the answer in it, which teaches the student to guess an answer it can't see on the page. The route-only hint didn't add accuracy either.
-- RL only trained on tasks that don't change the site. Running a copy of the sites per rollout would fix this, but I didn't build it.
-- Only three of WebArena's sites, and only one benchmark.
+### 3. Sampler–Trainer Alignment (`score_centering_top_k: 16`, `isr_opsm_delta: 0.5`)
 
----
+SGLang generates rollouts while the FSDP2 trainer computes updates, and 1-step prefetch makes rollouts slightly off-policy. We pair top-16 score centering with unfiltered on-policy sampling (`T=1.0`, `top_p=1.0`) and set `isr_opsm_delta: 0.5`, which masks out any stale failed trajectory whose mean log-ratio drifts more than 0.5 nats from the trainer.
+
+### 4. Grouped Expert LoRA + Muon
+
+Earlier runs only adapted attention and GatedDeltaNet projections (`q/k/v/o_proj`, `in_proj_qkv/z/a/b`, `out_proj`), leaving all 256 routed experts frozen. For the final run, we added `experts` to `lora_target_modules` so Halo attaches its native grouped LoRA (`r=16`, `alpha=32`) to every routed expert's fused `gate_up_proj` and `down_proj`. That adds about 0.92B adapter parameters alongside about 25M on attention and SSM layers.
+
+Binary RL rewards carry very few bits of information across roughly 3,000 episodes, so capacity is not the bottleneck. We picked `r=16` because it is the smallest multiple of 8 (required by Halo's expert adapters) that still gives Muon (`optim: muon`) a multi-directional matrix per expert for Newton-Schulz orthogonalization, while 1D parameters stay on bf16 AdamW.
+
+### 5. Reward Shaping from Failure Forensics
+
+Inspecting all 1,594 failed episodes from our earlier 80-step GRPO run revealed two clear patterns. First, 1,499 ended in a wrong `done` guess rather than timing out. Second, 43% repeated the same action four or more times, versus 14% of solved episodes. Because a wrong `done` scored 0 — the same as timing out — guessing early carried no downside.
+
+We updated `BroWebArenaEnvironment` to penalize both directly:
+
+- **Solved:** `1.0 - 0.01 × steps`. The step penalty applies only to solved episodes, so giving up early never helps.
+- **Wrong** `done`**:** `-0.1`, strictly worse than timing out at `0`.
+- **Looping:** `-0.02` per repeat of any action past its 3rd occurrence, capped at `-0.2`.
+
+### 6. Route-Hinted Self-Distillation on Failed Rollouts (`opd_trainer.py`)
+
+In standard GRPO, a task where all 8 rollouts fail produces zero advantage and zero gradient. In our 80-step run, 137 of 320 groups were all-fail.
+
+To get dense signal on failures, we subclassed Halo's environmental GRPO trainer in about 180 lines (`bro_webarena/opd_trainer.py`) to add a reverse-KL self-distillation term on failed rollouts only, weighted at `opd_beta: 0.1`:
+
+- **Frozen teacher:** we run the teacher pass with `unwrapped.disable_adapter()`, which switches off both attention and grouped expert adapters so the teacher stays pinned to the SFT round-3 model.
+- **Route-only hints:** each failed turn is re-scored by the teacher with a short per-task hint spliced right before `<|im_end|>`. The hint describes how to navigate to the right page and never gives away the final answer.
+- **Partial** `done` **masking:** on tasks where a hint could still cue the ending, we mask the distillation loss on the data after `done OPERATION` while keeping the `done OPERATION` tokens themselves in the loss.
+
+We learned those three rules the hard way. An earlier reward-free distillation run gave the teacher the reference answer, masked the entire `done` line, and used the live policy as its own teacher. Because stopping early left the loss completely, the model collapsed by step 13. Mean episode length dropped from 11.7 to 1.2 steps, solve rate fell from 39% to 1%, and the model hallucinated `done retrieve ["Sarah Miller"]` on the opening dashboard. Pinning the teacher to the frozen SFT model, stripping answers from the hints, and keeping GRPO as the main loss prevented any collapse across all 50 steps.
+
+### 7. Zero-Patch Halo Integration and 2-Bit Mac Builds
+
+Bro rebuilds its full observation prompt every turn (`rewrites_history_in_view = True`), which turns every turn into an independent prompt-reply row. That lets us plug straight into Halo's chunked log-prob scorer and SDPG loss with zero edits under `halo/`.
+
+For local deployment on a Mac inside a 12 GB memory cap, `bro_webarena/gguf_delta.py` and `gguf_splice.py` quantize only the tensors changed by SFT into an approximately 1.08 GB delta and splice it into Unsloth's `UD-Q2_K_XL` build in about 25 seconds. The spliced round-2 2-bit build runs under Splash at 1.32 s per planner call, compared to 2.16 s for the base 2-bit build. Held-out pass rate at 2-bit has not been measured yet.
+
+## What Didn't Work
+
+- **GRPO from the base model** dropped accuracy from 22.8% to 21.2%. The base model never solved 98 of 166 training tasks in 8 tries, leaving most groups with no reward signal.
+- **RL on a fixed 125-task pool** never separated cleanly from SFT under greedy decoding: 36.8% without distillation and 36.5% with it. Published WebArena RL runs that move past the 35% plateau scale up to hundreds or thousands of generated tasks.
+- **Three manual prompt rules** targeting checker quirks (using `not_found`, menu navigation, admin Filters) scored 37.2% vs 36.3%, inside noise. Because the split is by intent template, training-set quirks do not repeat at test time.
+- **Thinking was off throughout RL (`rollout_thinking: false`)** to preserve Bro's low-latency local action syntax. With only a few action tokens per turn, GRPO had no reasoning scratchpad to shape; multi-turn web-agent and RLVR ablations (WebAgent-R1, Aletheia) suggest short or selective thinking may be needed for RL to move larger models past SFT.
+- **Mutating tasks in RL** were excluded because concurrent rollouts share one site container; per-rollout site isolation is left for future work.
+
+## How to Reproduce
+
+The submitted model is a two-adapter chain on `Qwen/Qwen4-35B-A3B`: SFT round 3 folded into the base weights, then step 20 of `bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml`.
+
+Evaluate on the 146 held-out tasks (Protocol A, single GPU node with Docker):
+
+```bash
+# Submitted model (SFT round 3 + GRPO/OPD step 20)
+python bro_webarena/held_out_eval.py --work /scratch/bro-eval --adapter sft3 --adapter grpo-step20
+
+# Base model (omit --adapter)
+python bro_webarena/held_out_eval.py --work /scratch/bro-eval
+```
+
+Training command (2 training GPUs plus 1 SGLang GPU on `127.0.0.1:30000`):
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 RAY_ADDRESS=auto torchrun --nproc_per_node=2 \
+  bro_webarena/train.py bro_webarena/configs/qwen4-35b-a3b-webarena-grpo-opd.yaml \
+  --rollout_server_url=http://127.0.0.1:30000 \
+  --opd_hints=/checkout/bro_webarena/data/read_only/route_hints.jsonl \
+  --opd_beta=0.1
+```
+
+Every episode behind the tables is archived in `competition/results/held_out.csv` and the public runs bucket; `bro_webarena/eval_table.py` recomputes all reported numbers from the raw traces.
+
+## Platforms Used
+
+- **Modal (about $290 to $300, partner track):** Hosted the three WebArena Docker sites and Bro's browser worker in sandboxes; served base and tuned models on B200 for rollout collection and Protocol A evals; ran all three LoRA SFT rounds and adapter merges; ran the 80-step GRPO run and both early on-policy distillation runs. Because Modal's inter-container network is IPv6-only and Halo weight sync requires IPv4, `bro_webarena/modal_grpo.py` collocates the 2-GPU trainer and 1-GPU SGLang server inside one 3× B200 container and syncs over loopback.
+- **RunPod (about $225):** Ran the final 50-step GRPO + self-distillation run on 3× B200 for about 6 hours at roughly $185, plus the final Protocol A and Protocol B evaluations on H200 and B200 for about $40.
+- **Lambda (about $15):** Hosted the three WebArena sites and Bro's browser worker on a 16-vCPU, 64 GiB CPU instance at $1.29/hr over an SSH tunnel during the RunPod training and eval runs.
+- **HuggingFace (about $135):** Ran the early 60-step GRPO-from-base experiment on HuggingFace Jobs; hosts the public adapters, 2-bit GGUF builds, task split dataset, and full run artifacts.
+
+## Third-Party Models, Datasets, and Code
+
+- **Base model:** [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)
+- **Training framework:** [`whitecircle/halo`](https://github.com/whitecircle/halo) v1.3.0 (`competition` branch, commit `f08583f65e4bb927f0f3d61d6d16daaa01ef7824`)
+- **Tasks and evaluators:** [`ServiceNow/webarena-verified`](https://github.com/ServiceNow/webarena-verified), specifically `assets/dataset/webarena-verified.json` at commit `6473f72`, built on [WebArena](https://github.com/web-arena-x/webarena)
+- **WebArena site images:** [`am1n3e`](https://hub.docker.com/u/am1n3e) (`webarena-verified-shopping`, `webarena-verified-shopping_admin`, `webarena-verified-reddit`)
+- **2-bit quantization recipe:** [`unsloth/Qwen4-35B-A3B-GGUF`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF), using the `UD-Q2_K_XL` per-tensor types
+- **Browser harness:** [`cyan-ding/bro`](https://github.com/cyan-ding/bro)
 
 ## Links
 
-- [Code (Halo fork, branch `work`)](https://github.com/cyan-ding/halo/tree/work/bro_webarena)
+- [Code (](https://github.com/cyan-ding/halo/tree/work/bro_webarena)`halo` [fork, branch](https://github.com/cyan-ding/halo/tree/work/bro_webarena) `work`[)](https://github.com/cyan-ding/halo/tree/work/bro_webarena)
 - [LoRA adapters](https://huggingface.co/blueplus/bro-webarena-qwen4-adapters)
 - [2-bit GGUF builds](https://huggingface.co/blueplus/bro-webarena-qwen4-gguf)
 - [Tasks and training data](https://huggingface.co/datasets/blueplus/bro-webarena-tasks)
-- [Every eval episode and training log](https://huggingface.co/buckets/blueplus/bro-webarena-runs)
-- [Bro](https://github.com/cyan-ding/bro)
-- [WebArena-Verified](https://github.com/ServiceNow/webarena-verified)
+- [All eval episodes and training logs](https://huggingface.co/buckets/blueplus/bro-webarena-runs)
