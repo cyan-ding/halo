@@ -21,9 +21,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from bro_webarena.site_host import WORKER_PORT, sites_script, worker_install_script, worker_start_script
-
 REPOSITORY = Path(__file__).resolve().parent.parent
+if str(REPOSITORY) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY))
+
+from bro_webarena.site_host import WORKER_PORT, sites_script, worker_install_script, worker_start_script  # noqa: E402
+
 RELEASE = "Qwen/Qwen4-35B-A3B"
 ADAPTERS_REPO = "blueplus/bro-webarena-qwen4-adapters"
 HALO_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
@@ -76,7 +79,8 @@ def build_model(args: argparse.Namespace) -> Path:
             f"for path in {prepared}/*; do case $(basename $path) in "
             f"*.safetensors|model.safetensors.index.json|config.json) ;; *) cp -L $path {model}/ ;; esac; done"
         )
-    in_halo_image(args, " && ".join(steps))
+    if steps:
+        in_halo_image(args, " && ".join(steps))
     return model
 
 

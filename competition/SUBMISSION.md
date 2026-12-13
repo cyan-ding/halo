@@ -45,7 +45,7 @@ It scores the submitted model on the 146 held-out tasks: three greedy passes, th
 
 ## Limits
 
-The gain of step 20 over SFT round 3 is inside the noise of the eval. Thinking stayed off (`rollout_thinking: false`) to match Bro's low-latency action format, which gave GRPO no reasoning tokens to shape and may have capped RL gains. The base model was not measured under protocol B, and step 20 not under protocol A. Protocol B leaves out tasks that change a site. GRPO from the base model lowered the score, and GRPO without distillation left it level. The 2-bit builds have no measured pass rate. The eval needs self-hosted sites.
+The gain of step 20 over SFT round 3 is inside the noise of the eval. Thinking stayed off (`rollout_thinking: false`) to match Bro's low-latency action format, which gave GRPO no reasoning tokens to shape and may have capped RL gains. The base and the submitted model were scored under protocol A on different GPU types (B200, H200); the round-3 control scored the same on both. Protocol B leaves out tasks that change a site. GRPO from the base model lowered the score, and GRPO without distillation left it level. The 2-bit builds have no measured pass rate. The eval needs self-hosted sites.
 
 ## Acknowledgment
 

@@ -14,10 +14,10 @@ Self-play SFT did almost all of the heavy lifting. Online RL on top of SFT staye
 
 WebArena-Verified provides real Dockerized websites (a store, its Magento admin panel, and a Reddit clone) and deterministic evaluators that check the final answer and browser network trace, with no LLM judge. We took all 473 single-site tasks across those three sites and split them by intent template so no test template appears in training: 327 for training and 146 held out.
 
-We measured under two protocols:
+We measured under two protocols because SFT and RL trained on different slices of the task pool:
 
-- **Protocol A (headline):** all 146 held-out tasks, 3 greedy passes at temperature 0, 25-step cap, 400 tokens per turn, sites reset from fresh images before every pass, bf16 served by SGLang.
-- **Protocol B (sampled read-only):** the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0, `top_p` 1.0, thinking off.
+- **Protocol A (headline):** all 146 held-out tasks (75 read-only, 71 mutating), 3 greedy passes at temperature 0, 25-step cap, 400 tokens per turn, sites reset from fresh images before every pass, bf16 served by SGLang. Because SFT trained on both read-only and mutating tasks, this is the full end-to-end eval; for RL, which trained only on read-only tasks, the 71 mutating tasks act as a generalization and regression check.
+- **Protocol B (in-distribution RL eval):** the 75 read-only held-out tasks, 3 sampled episodes each at temperature 1.0, `top_p` 1.0, thinking off. This matches both the task type and the sampling distribution GRPO actually trained on.
 
 | Model | Protocol A (146 tasks, greedy) | Per pass | Protocol B (75 read-only, sampled) |
 |---|---:|---|---:|
